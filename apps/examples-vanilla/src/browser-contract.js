@@ -4,6 +4,7 @@ import {
   NativeIndexedDbPort,
   NativeObjectUrlPort,
   NativeOpfsPort,
+  attachConnections,
   attachOverlayLayer,
   createPixiBoard,
   runBrowserAdapterContract,
@@ -492,6 +493,79 @@ async function runOverlayLayerContract() {
   };
 }
 
+// Connection drags released on empty canvas reach the host through onDropOnEmpty;
+// releases on a node still create an edge, and short port clicks do nothing.
+async function runConnectionDropContract() {
+  const host = document.createElement("div");
+  host.style.cssText = "position:fixed;left:0;top:0;width:640px;height:400px;";
+  document.body.append(host);
+  const board = await createPixiBoard({ container: host });
+  await board.ready;
+  board.viewport.set({ scale: 1, offset: { x: 0, y: 0 } });
+  await board.nodeTypes.register({
+    type: "drop.card",
+    version: 1,
+    defaults: {},
+    validate: () => ({}),
+    getBounds: (node) => ({ minX: node.x, minY: node.y, maxX: node.x + node.width, maxY: node.y + node.height }),
+  });
+  const source = await board.nodes.create({ type: "drop.card", x: 40, y: 40, width: 100, height: 60, props: {} });
+  const target = await board.nodes.create({ type: "drop.card", x: 400, y: 40, width: 100, height: 60, props: {} });
+  const drops = [];
+  const connections = await attachConnections(board, {
+    surface: host, enabled: true, persistSettings: false,
+    onDropOnEmpty: (info) => drops.push(info),
+  });
+  const frame = () => new Promise((resolve) => requestAnimationFrame(() => resolve()));
+  const surface = host.querySelector("canvas") ?? host;
+  const fire = (element, type, x, y) => element.dispatchEvent(new PointerEvent(type, {
+    bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y,
+    pointerId: 1, pointerType: "mouse", button: 0, buttons: type === "pointerup" ? 0 : (type === "pointerdown" ? 1 : 0),
+  }));
+  const port = () => document.querySelector(".pixiboard-connection-port");
+  const drag = async (endX, endY, { releaseOn } = {}) => {
+    fire(surface, "pointermove", 90, 70); // hover the source node to reveal its port
+    await frame(); await frame();
+    const handle = port();
+    const box = handle.getBoundingClientRect();
+    const start = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+    fire(handle, "pointerdown", start.x, start.y);
+    fire(surface, "pointermove", (start.x + endX) / 2, (start.y + endY) / 2);
+    fire(surface, "pointermove", endX, endY);
+    fire(releaseOn ?? surface, "pointerup", endX, endY);
+    await frame(); await frame();
+    return { portVisible: handle.style.display !== "none", start };
+  };
+
+  const empty = await drag(300, 300);
+  const afterEmpty = { drops: drops.length, edges: connections.list().length };
+  const dropped = drops[0];
+  await drag(450, 70); // onto the target node
+  const afterNode = { drops: drops.length, edges: connections.list().map((edge) => [edge.source, edge.target]) };
+  const startPort = empty.start;
+  await drag(startPort.x + 2, startPort.y + 1); // a click on the port, not a drag
+  const afterClick = drops.length;
+  const outside = document.createElement("button");
+  outside.style.cssText = "position:fixed;left:700px;top:300px;width:40px;height:40px;";
+  document.body.append(outside);
+  await drag(710, 310, { releaseOn: outside }); // released outside the surface, over host UI
+  const afterOutside = drops.length;
+  outside.remove();
+
+  connections.destroy();
+  await board.destroy();
+  host.remove();
+  return {
+    sourceId: source.id,
+    targetId: target.id,
+    dropped,
+    afterEmpty,
+    afterNode,
+    afterClick,
+    afterOutside,
+  };
+}
+
 export const browserContracts = {
   seedReloadContract,
   readReloadContract,
@@ -501,4 +575,5 @@ export const browserContracts = {
   runWebGlRecoveryContract,
   runRendererAcceptanceContract,
   runOverlayLayerContract,
+  runConnectionDropContract,
 };

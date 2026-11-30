@@ -10,6 +10,15 @@ import type { BoardDocument, BoardNode, JsonValue, PixiBoard, Point } from "./ty
 
 export type { ConnectionCurve, ConnectionStyle } from "@pixi-board/core";
 export type BoardConnection = { id: string; source: string; target: string };
+/** A connection drag released over empty canvas (no node under the pointer). */
+export type ConnectionDropInfo = {
+  /** Node the drag started from. */
+  source: string;
+  /** Release point in world coordinates, e.g. where to place new nodes. */
+  point: Point;
+  /** Release point in client (viewport) coordinates, e.g. where to anchor a host menu. */
+  client: Point;
+};
 export type ConnectionsOptions = {
   surface: HTMLElement;
   overlay?: HTMLElement;
@@ -21,14 +30,23 @@ export type ConnectionsOptions = {
   canInteract?: () => boolean;
   /** Native node media surfaces rendered outside the canvas element. */
   interactionOverlays?: readonly HTMLElement[];
+  /**
+   * Called when a connection drag ends on empty canvas instead of a node. No edge is created;
+   * the host decides what to do (for example open a menu, create nodes, then call `create`).
+   * Short clicks on the port (pointer moved less than a few pixels) do not trigger it, and neither
+   * does releasing over a node that cannot be connected, outside the surface, or over host UI.
+   */
+  onDropOnEmpty?: (info: ConnectionDropInfo) => void;
 };
 
 type ConnectionSettings = { enabled?: boolean; style?: Partial<ConnectionStyle> };
-type ConnectionDrag = { source: string; pointerId: number; point: Point };
+type ConnectionDrag = { source: string; pointerId: number; point: Point; client: Point };
 
 const PREVIEW_ID = "__connection_preview__";
 const PORT_OFFSET = 7;
 const PORT_HOVER_RADIUS = 14;
+/** Minimum pointer travel (CSS px) before a release on empty canvas counts as a drop. */
+const DROP_MIN_DISTANCE = 6;
 
 /** Native Pixi connections, with one reusable DOM source port. */
 export async function attachConnections(board: PixiBoard, options: ConnectionsOptions) {
@@ -287,7 +305,7 @@ export async function attachConnections(board: PixiBoard, options: ConnectionsOp
     event.stopPropagation();
     board.focus();
     ownsKeyboard = true;
-    drag = { source: hover, pointerId: event.pointerId, point: board.viewport.toWorld(screen(event)) };
+    drag = { source: hover, pointerId: event.pointerId, point: board.viewport.toWorld(screen(event)), client: { x: event.clientX, y: event.clientY } };
     selected = undefined;
     schedule();
   });
@@ -322,13 +340,20 @@ export async function attachConnections(board: PixiBoard, options: ConnectionsOp
   });
   const finish = (event: PointerEvent) => {
     if (!drag || event.pointerId !== drag.pointerId) return;
-    const source = drag.source;
+    const { source, client } = drag;
     drag = undefined;
+    let dropped: ConnectionDropInfo | undefined;
     if (event.type === "pointerup" && canInteract() && withinSurface(event) && isCanvasTarget(event.target) && !hasModifiers(event)) {
-      const target = hitNode(board.viewport.toWorld(screen(event)));
+      const point = board.viewport.toWorld(screen(event));
+      const target = hitNode(point);
       if (canConnect(target)) create(source, target.id);
+      else if (!target && Math.hypot(event.clientX - client.x, event.clientY - client.y) >= DROP_MIN_DISTANCE) {
+        dropped = { source, point, client: { x: event.clientX, y: event.clientY } };
+      }
     }
     schedule();
+    // After internal state is settled, so the host may open UI or create edges synchronously.
+    if (dropped) options.onDropOnEmpty?.(dropped);
   };
   listen<PointerEvent>(window, "pointerup", finish);
   listen<PointerEvent>(window, "pointercancel", finish);

@@ -665,6 +665,13 @@ export type ConnectionCurve = {
 };
 
 // @public
+export type ConnectionDropInfo = {
+    source: string;
+    point: Point;
+    client: Point;
+};
+
+// @public
 export type ConnectionLayer = {
     setEnabled(enabled: boolean): void;
     setSelected(id?: string): void;
@@ -688,6 +695,7 @@ export type ConnectionsOptions = {
     persistSettings?: boolean;
     canInteract?: () => boolean;
     interactionOverlays?: readonly HTMLElement[];
+    onDropOnEmpty?: (info: ConnectionDropInfo) => void;
 };
 
 // @public (undocumented)
