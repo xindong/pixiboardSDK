@@ -1,5 +1,14 @@
 # pixiboardjs-benchmark
 
+## 0.1.1-alpha.7
+
+### Patch Changes
+
+- Updated dependencies [8866ba4]
+  - pixiboardjs@0.1.0-alpha.8
+  - @pixi-board/core@0.1.0-alpha.8
+  - @pixi-board/renderer-pixi@0.0.0
+
 ## 0.1.1-alpha.6
 
 ### Patch Changes
