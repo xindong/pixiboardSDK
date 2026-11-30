@@ -22,6 +22,7 @@
   "changesets": [
     "bright-trees-smile",
     "browser-persistence-concurrent-variants",
+    "connection-drop-on-empty",
     "connections-node-agent",
     "generic-asset-previews",
     "media-import-preview",
