@@ -184,3 +184,17 @@ test("DOM overlay layer pools elements, positions via transform and declutters b
   expect(result.afterDestroy).toBe(0);
   expect(result.afterDestroyPan).toBe(0);
 });
+
+test("connection drags released on empty canvas reach onDropOnEmpty without creating an edge", async ({ page }) => {
+  const result = await page.evaluate(() => window.pixiBoardBrowserContracts.runConnectionDropContract());
+  expect(result.afterEmpty).toEqual({ drops: 1, edges: 0 });
+  expect(result.dropped.source).toBe(result.sourceId);
+  expect(result.dropped.client).toEqual({ x: 300, y: 300 });
+  expect(result.dropped.point.x).toBeCloseTo(300, 0);
+  expect(result.dropped.point.y).toBeCloseTo(300, 0);
+  // Releasing on a node keeps the existing behaviour: an edge, no drop callback.
+  expect(result.afterNode).toEqual({ drops: 1, edges: [[result.sourceId, result.targetId]] });
+  // A click on the port (no real drag) and a release over host UI outside the surface are ignored.
+  expect(result.afterClick).toBe(1);
+  expect(result.afterOutside).toBe(1);
+});
