@@ -1,5 +1,13 @@
 # pixiboardjs-site
 
+## 0.1.1-alpha.9
+
+### Patch Changes
+
+- Updated dependencies [6f8fd66]
+  - pixiboardjs@0.1.0-alpha.10
+  - @pixi-board/preview-browser@0.0.1-alpha.3
+
 ## 0.1.1-alpha.8
 
 ### Patch Changes
