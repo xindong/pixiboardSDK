@@ -1,5 +1,13 @@
 # pixiboardjs-example-custom-node
 
+## 0.1.1-alpha.9
+
+### Patch Changes
+
+- Updated dependencies [eb895b6]
+  - pixiboardjs@0.1.0-alpha.10
+  - @pixi-board/renderer-pixi@0.0.0
+
 ## 0.1.1-alpha.8
 
 ### Patch Changes
