@@ -1,6 +1,16 @@
 import {
+  arrangeGroup,
   createMediaAssetRefs,
+  estimateTextSize,
+  NodeNotFoundError,
+  placeGroup,
+  placeNear,
   preferredMediaNodeSize,
+  readConnections,
+  rectsBounds,
+  type BoardConnection,
+  type LayoutRect,
+  type LayoutSpacing,
   type AssetRecord,
   type BoardChangeSet,
   type BoardCore,
@@ -9,7 +19,7 @@ import {
   type JsonValue,
 } from "@pixi-board/core";
 import { aborted, CapabilityError, CapabilityUnavailableError, mapCoreError } from "./errors.ts";
-import type { AssetImportRequest, AssetImportService, BoardCapabilities, CaptureService, CreateNodeInput, ImportedAsset, PreviewService, ReadNodesInput, UpdateNodeInput, WriteOptions } from "./types.ts";
+import type { AssetImportRequest, AssetImportService, BoardCapabilities, CaptureService, ConnectionInput, CreateNodeInput, NodePlacement, ImportedAsset, PreviewService, ReadNodesInput, UpdateNodeInput, WriteOptions } from "./types.ts";
 
 export * from "./types.ts";
 export * from "./errors.ts";
@@ -38,12 +48,14 @@ export function createBoardCapabilities(core: BoardCore, services: BoardCapabili
     const hasMore = start + out.length < items.length;
     return { out, page: { hasMore, ...(hasMore ? { nextCursor: String(start + out.length) } : {}) } };
   };
-  const writeResult = (value: { changed: boolean; changeSet?: BoardChangeSet; requestId?: string; nodes?: readonly BoardNode[]; assets?: readonly AssetRecord[]; deletedNodeIds?: readonly string[]; deletedAssetIds?: readonly string[] }) => ({
+  const writeResult = (value: { changed: boolean; changeSet?: BoardChangeSet; requestId?: string; nodes?: readonly BoardNode[]; assets?: readonly AssetRecord[]; deletedNodeIds?: readonly string[]; deletedAssetIds?: readonly string[]; connections?: readonly BoardConnection[]; deletedConnectionIds?: readonly string[] }) => ({
     changed: value.changed,
     nodes: value.nodes ?? [],
     ...(value.assets ? { assets: value.assets } : {}),
     ...(value.deletedNodeIds ? { deletedNodeIds: value.deletedNodeIds } : {}),
     ...(value.deletedAssetIds ? { deletedAssetIds: value.deletedAssetIds } : {}),
+    ...(value.connections?.length ? { connections: value.connections } : {}),
+    ...(value.deletedConnectionIds?.length ? { deletedConnectionIds: value.deletedConnectionIds } : {}),
     revision: core.document.snapshot().revision,
     ...(value.changeSet ? { changeSet: value.changeSet } : {}),
     requestId: value.requestId,
@@ -65,18 +77,34 @@ export function createBoardCapabilities(core: BoardCore, services: BoardCapabili
             ? await Promise.all(input.nodes.map((item) => prepareWrite(core, services, item, options)))
             : input.nodes.map(prepareDirectCreate);
           aborted(options.signal);
+          // Nodes without a size take their natural size (ADR 0018): the type's autoSize, or measured text.
+          input.nodes.forEach((raw, index) => {
+            if (raw.source || raw.asset || (raw.width !== undefined && raw.height !== undefined)) return;
+            const size = autoSizeFor(core, raw);
+            if (size) Object.assign(prepared[index], { width: raw.width ?? size.width, height: raw.height ?? size.height });
+          });
+          const connections = input.connections ?? [];
+          const placementOf = (raw: CreateNodeInput) => raw.placement;
           const tx = transact(options.label ?? "Create nodes", options, () => {
             const nodes: BoardNode[] = [];
-            for (const item of prepared) {
+            const near: Array<{ id: string; placement: NodePlacement }> = [];
+            const auto: string[] = [];
+            prepared.forEach((item, index) => {
               aborted(options.signal);
               if (item.sourceToken !== undefined) assertLatestSourceRequest(core, item.sourceNodeId!, item.sourceToken);
               if (item.asset) core.assets.upsert(item.asset);
-              const { asset: _asset, sourceToken: _token, sourceNodeId: _nodeId, ...nodeInput } = item;
-              nodes.push(core.nodes.create(nodeInput) as BoardNode);
-            }
-            return nodes;
+              const { asset: _asset, sourceToken: _token, sourceNodeId: _nodeId, placement: _placement, ...nodeInput } = item as typeof item & { placement?: NodePlacement };
+              const node = core.nodes.create(nodeInput) as BoardNode;
+              nodes.push(node);
+              const raw = input.nodes[index];
+              const placement = placementOf(raw);
+              if (placement) near.push({ id: node.id, placement });
+              else if (input.autoPlace && raw.x === undefined && raw.y === undefined) auto.push(node.id);
+            });
+            const created = near.length || auto.length || connections.length ? finalizeBatch(core, { near, auto, connections, spacing: input.spacing }) : [];
+            return { nodes: nodes.map((node) => core.nodes.get(node.id) as BoardNode), connections: created };
           });
-          return writeResult({ ...tx, nodes: tx.result, requestId: options.requestId });
+          return writeResult({ ...tx, nodes: tx.result.nodes, connections: tx.result.connections, requestId: options.requestId });
         } catch (error) { throw mapCoreError(error); }
       },
       update: async (input, options = {}) => {
@@ -126,9 +154,15 @@ export function createBoardCapabilities(core: BoardCore, services: BoardCapabili
                   nodes.push(core.nodes.update(item.id, patch) as BoardNode);
                 }
               }
-              return nodes;
+              // Placement only for nodes whose patch does not set coordinates.
+              const near = input.nodes
+                .filter((item) => item.placement && item.patch?.x === undefined && item.patch?.y === undefined)
+                .map((item) => ({ id: item.id, placement: item.placement! }));
+              const connections = input.connections ?? [];
+              const created = near.length || connections.length ? finalizeBatch(core, { near, auto: [], connections, spacing: input.spacing }) : [];
+              return { nodes: nodes.map((node) => core.nodes.get(node.id) as BoardNode), connections: created };
             });
-            return writeResult({ ...tx, nodes: tx.result, requestId: options.requestId });
+            return writeResult({ ...tx, nodes: tx.result.nodes, connections: tx.result.connections, requestId: options.requestId });
           };
           if (!sourceIds.size) return commit(input.nodes.map(prepareDirectUpdate));
           const prepared = await Promise.all(input.nodes.map((item) => prepareWrite(core, services, item, options)));
@@ -138,6 +172,30 @@ export function createBoardCapabilities(core: BoardCore, services: BoardCapabili
         finally { stopWatching?.(); }
       },
       delete: async (input, options = {}) => { try { if (!input.nodeIds.length) throw new CapabilityError("INVALID_INPUT", "nodeIds must not be empty"); const tx = transact(options.label ?? "Delete nodes", options, () => { const ids: string[] = []; for (const id of [...new Set(input.nodeIds)]) { aborted(options.signal); core.nodes.remove(id); ids.push(id); } return ids; }); return writeResult({ ...tx, deletedNodeIds: tx.result, requestId: options.requestId }); } catch (error) { throw mapCoreError(error); } },
+    },
+    connections: {
+      read: async (input = {}, options = {}) => {
+        try {
+          aborted(options.signal);
+          const ids = input.nodeIds ? new Set(input.nodeIds) : undefined;
+          const all = core.connections.list();
+          return { connections: ids ? all.filter((edge) => ids.has(edge.source) || ids.has(edge.target)) : all, revision: core.document.snapshot().revision, requestId: options.requestId };
+        } catch (error) { throw mapCoreError(error); }
+      },
+      create: async (input, options = {}) => {
+        try {
+          if (!input.connections.length) throw new CapabilityError("INVALID_INPUT", "connections must not be empty");
+          const tx = transact(options.label ?? "Create connections", options, () => input.connections.map((connection) => core.connections.create(connection)));
+          return writeResult({ ...tx, connections: tx.result, requestId: options.requestId });
+        } catch (error) { throw mapCoreError(error); }
+      },
+      delete: async (input, options = {}) => {
+        try {
+          if (!input.ids.length) throw new CapabilityError("INVALID_INPUT", "ids must not be empty");
+          const tx = transact(options.label ?? "Delete connections", options, () => [...new Set(input.ids)].map((id) => core.connections.remove(id).id));
+          return writeResult({ ...tx, deletedConnectionIds: tx.result, requestId: options.requestId });
+        } catch (error) { throw mapCoreError(error); }
+      },
     },
     assets: {
       read: async (input = {}, options = {}) => { try { aborted(options.signal); const assets = core.assets.list().filter((asset) => (!input.ids || input.ids.includes(asset.id)) && (!input.kinds || input.kinds.includes(asset.kind))); const result = page(assets, input.limit, input.cursor); return { assets: result.out, page: result.page, revision: core.document.snapshot().revision, requestId: options.requestId }; } catch (error) { throw mapCoreError(error); } },
@@ -351,8 +409,9 @@ function importedCreateInput(raw: CreateNodeInput, imported: ImportedAsset): Pre
     fit: raw.fit ?? imported.fit ?? "contain",
     x: raw.x ?? 0,
     y: raw.y ?? 0,
-    width: raw.width ?? size.width,
-    height: raw.height ?? size.height,
+    // One side given: the other follows the asset's aspect ratio (ADR 0018).
+    width: raw.width ?? (raw.height !== undefined && imported.width && imported.height ? Math.round((raw.height * imported.width) / imported.height) : size.width),
+    height: raw.height ?? (raw.width !== undefined && imported.width && imported.height ? Math.round((raw.width * imported.height) / imported.width) : size.height),
     props: { ...importedMetadata(imported), ...(raw.props && typeof raw.props === "object" && !Array.isArray(raw.props) ? raw.props : {}) } as never,
   } as PreparedNodeInput;
 }
@@ -447,4 +506,62 @@ function nodeFieldChanged(before: Readonly<BoardNode>, after: Readonly<BoardNode
 
 function jsonEqual(left: unknown, right: unknown): boolean {
   return JSON.stringify(left) === JSON.stringify(right);
+}
+
+type BatchPlan = {
+  near: Array<{ id: string; placement: NodePlacement }>;
+  auto: string[];
+  connections: readonly ConnectionInput[];
+  spacing?: Partial<LayoutSpacing>;
+};
+
+const rectOf = (node: { x: number; y: number; width: number; height: number }): LayoutRect => ({ x: node.x, y: node.y, width: node.width, height: node.height });
+
+/**
+ * Runs inside the write transaction, after nodes are written (ADR 0018):
+ * `near` placements in input order, then one group for nodes without
+ * coordinates (beside an existing node they connect to, otherwise right of
+ * existing content), then connections. Nothing here leaves the transaction,
+ * so a failure rolls back the whole batch.
+ */
+function finalizeBatch(core: BoardCore, plan: BatchPlan): BoardConnection[] {
+  const moving = new Set([...plan.near.map((item) => item.id), ...plan.auto]);
+  const require = (id: string) => {
+    const node = core.nodes.get(id);
+    if (!node) throw new NodeNotFoundError(id);
+    return node;
+  };
+  const obstacles = core.nodes.list().filter((node) => !moving.has(node.id) && node.visible !== false).map(rectOf);
+  for (const { id, placement } of plan.near) {
+    const node = require(id);
+    const placed = placeNear(rectOf(node), rectOf(require(placement.near)), placement.side ?? "right", obstacles, { gap: placement.gap, spacing: plan.spacing });
+    core.nodes.update(id, { x: Math.round(placed.x), y: Math.round(placed.y) });
+    obstacles.push(placed);
+  }
+  if (plan.auto.length) {
+    const auto = new Set(plan.auto);
+    const items = plan.auto.map((id) => { const node = require(id); return { id, width: node.width, height: node.height }; });
+    const inner = plan.connections.filter((c) => auto.has(c.source) && auto.has(c.target));
+    // Anchor: an existing node the batch connects to, preferring one that feeds into it.
+    const link = plan.connections.find((c) => auto.has(c.target) && !auto.has(c.source)) ?? plan.connections.find((c) => auto.has(c.source) && !auto.has(c.target));
+    const anchorId = link ? (auto.has(link.target) ? link.source : link.target) : undefined;
+    const offsets = arrangeGroup(items, inner, { stack: anchorId !== undefined, spacing: plan.spacing });
+    const box = rectsBounds(items.map((item) => ({ ...offsets.get(item.id)!, width: item.width, height: item.height })))!;
+    const origin = placeGroup({ width: box.width, height: box.height }, anchorId ? rectOf(require(anchorId)) : undefined, obstacles, plan.spacing);
+    for (const item of items) {
+      const offset = offsets.get(item.id)!;
+      core.nodes.update(item.id, { x: Math.round(origin.x + offset.x - box.x), y: Math.round(origin.y + offset.y - box.y) });
+    }
+  }
+  return plan.connections.map((connection) => core.connections.create(connection));
+}
+
+/** Natural size of a node created without width/height: the type's autoSize, or text measured from props.text. */
+function autoSizeFor(core: BoardCore, raw: { type?: string; props?: unknown; width?: number }): { width: number; height: number } | undefined {
+  if (!raw.type) return undefined;
+  const definition = core.nodeTypes.get(raw.type);
+  const props = (raw.props ?? {}) as Record<string, JsonValue>;
+  if (definition?.autoSize) return definition.autoSize(definition.validate({ ...((definition.defaults ?? {}) as Record<string, JsonValue>), ...props }), { width: raw.width });
+  if (raw.type === "text" && typeof props.text === "string") return estimateTextSize(props.text, { width: raw.width });
+  return undefined;
 }

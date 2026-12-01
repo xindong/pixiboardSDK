@@ -7,6 +7,7 @@
 // @public (undocumented)
 export const canvasReadSchema: {
     oneOf: {
+        description?: string | undefined;
         type: string;
         additionalProperties: boolean;
         properties: Record<string, unknown>;
@@ -15,14 +16,45 @@ export const canvasReadSchema: {
 };
 
 // @public (undocumented)
+export type CanvasSchemaOptions = {
+    nodeTypes?: readonly string[];
+};
+
+// @public (undocumented)
 export const canvasWriteSchema: {
     oneOf: {
+        description?: string | undefined;
         type: string;
         additionalProperties: boolean;
         properties: Record<string, unknown>;
         required: string[];
     }[];
 };
+
+// @public (undocumented)
+export function createCanvasSchemas(options?: CanvasSchemaOptions): {
+    "canvas.read": {
+        oneOf: {
+            description?: string | undefined;
+            type: string;
+            additionalProperties: boolean;
+            properties: Record<string, unknown>;
+            required: string[];
+        }[];
+    };
+    "canvas.write": {
+        oneOf: {
+            description?: string | undefined;
+            type: string;
+            additionalProperties: boolean;
+            properties: Record<string, unknown>;
+            required: string[];
+        }[];
+    };
+};
+
+// @public (undocumented)
+export const NODE_FIELDS: readonly ["position", "size", "rotation", "zIndex", "fit", "assetRefs", "props"];
 
 // (No @packageDocumentation comment for this package)
 

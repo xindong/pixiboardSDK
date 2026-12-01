@@ -78,13 +78,29 @@ export type BoardCapabilities = {
     nodes: {
         read(input?: ReadNodesInput, options?: RequestOptions): Promise<ReadNodesResult>;
         create(input: {
-            nodes: readonly CreateNodeInput[];
-        }, options?: WriteOptions): Promise<WriteResult>;
+            nodes: readonly CreateNodeInput[]; /** Place nodes given without x and y next to related nodes or existing content (ADR 0018). */
+            autoPlace?: boolean;
+        } & NodeWriteBatch, options?: WriteOptions): Promise<WriteResult>;
         update(input: {
             nodes: readonly UpdateNodeInput[];
-        }, options?: WriteOptions): Promise<WriteResult>;
+        } & NodeWriteBatch, options?: WriteOptions): Promise<WriteResult>;
         delete(input: {
             nodeIds: readonly string[];
+        }, options?: WriteOptions): Promise<WriteResult>;
+    };
+    connections: {
+        read(input?: {
+            nodeIds?: readonly string[];
+        }, options?: RequestOptions): Promise<{
+            connections: readonly BoardConnection[];
+            revision: number;
+            requestId?: string;
+        }>;
+        create(input: {
+            connections: readonly ConnectionInput[];
+        }, options?: WriteOptions): Promise<WriteResult>;
+        delete(input: {
+            ids: readonly string[];
         }, options?: WriteOptions): Promise<WriteResult>;
     };
     assets: {
@@ -160,6 +176,13 @@ export type BoardChangeSet = {
     timestamp: number;
 };
 
+// @public
+export type BoardConnection = {
+    id: string;
+    source: string;
+    target: string;
+};
+
 // @public (undocumented)
 export class BoardDestroyedError extends CapabilityError {
     constructor(message?: string);
@@ -198,7 +221,7 @@ export class CapabilityError extends Error {
 }
 
 // @public (undocumented)
-export type CapabilityErrorCode = "NODE_NOT_FOUND" | "NODE_TYPE_NOT_REGISTERED" | "NODE_VALIDATION" | "DOCUMENT_VALIDATION" | "TRANSACTION_CONFLICT" | "ASSET_UNAVAILABLE" | "PERMISSION_DENIED" | "BOARD_DESTROYED" | "ABORTED" | "CAPABILITY_UNAVAILABLE" | "INVALID_INPUT" | "INTERNAL_ERROR";
+export type CapabilityErrorCode = "NODE_NOT_FOUND" | "NODE_TYPE_NOT_REGISTERED" | "NODE_VALIDATION" | "CONNECTION_NOT_FOUND" | "DOCUMENT_VALIDATION" | "TRANSACTION_CONFLICT" | "ASSET_UNAVAILABLE" | "PERMISSION_DENIED" | "BOARD_DESTROYED" | "ABORTED" | "CAPABILITY_UNAVAILABLE" | "INVALID_INPUT" | "INTERNAL_ERROR";
 
 // @public (undocumented)
 export class CapabilityUnavailableError extends CapabilityError {
@@ -222,6 +245,13 @@ export type CaptureService = (input: JsonValue, options: RequestOptions) => Prom
 
 // @public (undocumented)
 export type ChangeSet = BoardChangeSet;
+
+// @public
+export type ConnectionInput = {
+    source: string;
+    target: string;
+    id?: string;
+};
 
 // Warning: (ae-forgotten-export) The symbol "BoardCore" needs to be exported by the entry point capabilities.d.ts
 //
@@ -263,6 +293,19 @@ export type JsonValue = JsonPrimitive | JsonValue[] | {
 
 // @public (undocumented)
 export function mapCoreError(error: unknown): CapabilityError;
+
+// @public
+export type NodePlacement = {
+    near: string;
+    side?: LayoutSide;
+    gap?: number;
+};
+
+// @public
+export type NodeWriteBatch = {
+    connections?: readonly ConnectionInput[];
+    spacing?: Partial<LayoutSpacing>;
+};
 
 // @public (undocumented)
 export type PageInfo = {
@@ -327,6 +370,7 @@ export type RequestOptions = {
 // @public (undocumented)
 export type UpdateNodeInput = {
     id: string;
+    placement?: NodePlacement;
     patch: BoardNodePatch;
     asset?: AssetRecord;
     source?: AssetImportSource;
@@ -346,6 +390,8 @@ export type WriteResult = {
     assets?: readonly AssetRecord[];
     deletedNodeIds?: readonly string[];
     deletedAssetIds?: readonly string[];
+    connections?: readonly BoardConnection[];
+    deletedConnectionIds?: readonly string[];
     revision: number;
     changeSet?: BoardChangeSet;
     requestId?: string;
@@ -353,13 +399,15 @@ export type WriteResult = {
 
 // Warnings were encountered during analysis:
 //
-// dist/types-BEsq8g6W.d.ts:67:5 - (ae-forgotten-export) The symbol "AssetRef" needs to be exported by the entry point capabilities.d.ts
-// dist/types-BEsq8g6W.d.ts:69:5 - (ae-forgotten-export) The symbol "ContentFit" needs to be exported by the entry point capabilities.d.ts
-// dist/types-BEsq8g6W.d.ts:145:5 - (ae-forgotten-export) The symbol "ChangeOrigin" needs to be exported by the entry point capabilities.d.ts
-// dist/types-BskqWTyl.d.ts:17:5 - (ae-forgotten-export) The symbol "NodeListFilter" needs to be exported by the entry point capabilities.d.ts
-// dist/types-BskqWTyl.d.ts:106:5 - (ae-forgotten-export) The symbol "BoardNodePatch" needs to be exported by the entry point capabilities.d.ts
-// dist/types-BskqWTyl.d.ts:153:9 - (ae-forgotten-export) The symbol "BoardDocument" needs to be exported by the entry point capabilities.d.ts
-// dist/types-BskqWTyl.d.ts:196:9 - (ae-forgotten-export) The symbol "ViewportSnapshot" needs to be exported by the entry point capabilities.d.ts
+// dist/layout-BJf25-Zp.d.ts:67:5 - (ae-forgotten-export) The symbol "AssetRef" needs to be exported by the entry point capabilities.d.ts
+// dist/layout-BJf25-Zp.d.ts:69:5 - (ae-forgotten-export) The symbol "ContentFit" needs to be exported by the entry point capabilities.d.ts
+// dist/layout-BJf25-Zp.d.ts:156:5 - (ae-forgotten-export) The symbol "ChangeOrigin" needs to be exported by the entry point capabilities.d.ts
+// dist/types--LHfgVdp.d.ts:17:5 - (ae-forgotten-export) The symbol "NodeListFilter" needs to be exported by the entry point capabilities.d.ts
+// dist/types--LHfgVdp.d.ts:92:5 - (ae-forgotten-export) The symbol "LayoutSide" needs to be exported by the entry point capabilities.d.ts
+// dist/types--LHfgVdp.d.ts:106:5 - (ae-forgotten-export) The symbol "LayoutSpacing" needs to be exported by the entry point capabilities.d.ts
+// dist/types--LHfgVdp.d.ts:129:5 - (ae-forgotten-export) The symbol "BoardNodePatch" needs to be exported by the entry point capabilities.d.ts
+// dist/types--LHfgVdp.d.ts:178:9 - (ae-forgotten-export) The symbol "BoardDocument" needs to be exported by the entry point capabilities.d.ts
+// dist/types--LHfgVdp.d.ts:238:9 - (ae-forgotten-export) The symbol "ViewportSnapshot" needs to be exported by the entry point capabilities.d.ts
 
 // (No @packageDocumentation comment for this package)
 

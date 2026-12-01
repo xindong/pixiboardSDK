@@ -1,3 +1,4 @@
+import { BoardConnectionsController } from "./connections";
 import { validateAsset, validateDocument, validateNode } from "./document-validation";
 import {
   DocumentValidationError,
@@ -104,6 +105,8 @@ export class BoardCore {
   readonly viewport: BoardViewportController;
   readonly history: HistoryController;
   readonly document: BoardDocumentController;
+  /** Connections between nodes (ADR 0017). */
+  readonly connections: BoardConnectionsController;
 
   private store: RuntimeDocumentStore;
   private readonly schemaVersion: number;
@@ -162,6 +165,7 @@ export class BoardCore {
     this.nodes = new BoardNodesController(this);
     this.assets = new BoardAssetsController(this);
     this.document = new BoardDocumentController(this);
+    this.connections = new BoardConnectionsController(this, this.idFactory);
 
     this.selection.onChange((event) => this.events.emit("selection:change", event));
     this.viewportState.onChange((event) => {

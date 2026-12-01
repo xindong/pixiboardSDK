@@ -1,3 +1,4 @@
+import { leaveGhost } from "./overlay-exit";
 import type { BoardNode, JsonValue, WorldBounds } from "@pixi-board/core";
 import { projectOverlayItem, resolveOverlayBounds, type OverlayItem, type OverlayPlacement } from "./overlay-projection";
 import type { PixiBoard } from "./types";
@@ -43,6 +44,12 @@ export type OverlayLayerOptions = {
    * that always returns undefined to opt out of culling entirely.
    */
   candidates?(): Iterable<string> | undefined;
+  /**
+   * Leave a copy of a removed element in place for this many milliseconds,
+   * marked `data-state="leaving"`, so the host can animate it out in CSS.
+   * Off by default; skipped when the user prefers reduced motion.
+   */
+  exitDuration?: number;
   /**
    * Runs at the end of every flush, inside the same batched frame. Use it for
    * chrome that belongs to the layer but is not per-node — a bounding box
@@ -170,6 +177,7 @@ export function attachOverlayLayer(board: PixiBoard, options: OverlayLayerOption
 
   const release = (key: string, element: HTMLElement): void => {
     active.delete(key);
+    leaveGhost(element, options.exitDuration);
     element.remove();
     if (forwardWheel) element.removeEventListener("wheel", forwardWheel);
     element.removeAttribute("style");

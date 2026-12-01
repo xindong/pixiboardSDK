@@ -188,6 +188,12 @@ export type NodeTypeDefinition<Props extends JsonValue = JsonValue> = {
   validate(value: unknown): Props;
   getBounds(node: BoardNode<Props>): WorldBounds;
   resize?: ResizePolicy<Props>;
+  /**
+   * Natural size for a node created without explicit width/height (ADR 0018),
+   * e.g. text measured from its content. `width` is set when only the height
+   * should follow. Return undefined to keep the caller's defaults.
+   */
+  autoSize?(props: Props, input: { width?: number }): { width: number; height: number } | undefined;
 };
 
 export type ChangeOrigin =

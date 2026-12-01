@@ -1,11 +1,19 @@
 import type { PixiBoard, Point, ResizeHandle, TransformSession } from "./types";
 
+import { leaveGhost } from "./overlay-exit";
+
 export type DomTransformerOptions = {
   /**
    * Where the handle elements are appended. Must be positioned (the overlay is
    * absolutely positioned inside it) and should sit above the canvas.
    */
   overlay: HTMLElement;
+  /**
+   * Leave a copy of a removed element in place for this many milliseconds,
+   * marked `data-state="leaving"`, so the host can animate it out in CSS.
+   * Off by default; skipped when the user prefers reduced motion.
+   */
+  exitDuration?: number;
   /**
    * Element the pointer coordinates are measured against — normally the same
    * element the canvas fills, so screen points match `viewport.toScreen()`.
@@ -191,7 +199,12 @@ export function attachDomTransformer(board: PixiBoard, options: DomTransformerOp
     // Handles are pooled. Hide every previously-created element first so a
     // host changing its allowed handle set can never leave stale mid-edge
     // points visible on the next projection.
-    for (const element of elements.values()) element.style.display = "none";
+    const showing = new Set(placements.map((placement) => placement.handle));
+    for (const [handle, element] of elements) {
+      // Handles that go away for good (deselect) can leave an exit copy behind.
+      if (!showing.has(handle)) leaveGhost(element, options.exitDuration);
+      element.style.display = "none";
+    }
     if (placements.length === 0) return;
     for (const placement of placements) {
       const element = handleFor(placement.handle);

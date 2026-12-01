@@ -15,6 +15,15 @@ export function anchorRatio(anchor?: OverlayAnchor): Point;
 // @public
 export function anchorWorldPoint(bounds: WorldBounds, anchor?: OverlayAnchor): Point;
 
+// @public
+export function arrangeGroup(items: readonly LayoutItem[], edges: readonly LayoutEdge[], options?: {
+    stack?: boolean;
+    spacing?: Partial<LayoutSpacing>;
+}): Map<string, {
+    x: number;
+    y: number;
+}>;
+
 // @public (undocumented)
 export type AssetBinaryVariant = AssetVariant;
 
@@ -165,13 +174,29 @@ export type BoardCapabilities = {
     nodes: {
         read(input?: ReadNodesInput, options?: RequestOptions): Promise<ReadNodesResult>;
         create(input: {
-            nodes: readonly CreateNodeInput[];
-        }, options?: WriteOptions): Promise<WriteResult>;
+            nodes: readonly CreateNodeInput[]; /** Place nodes given without x and y next to related nodes or existing content (ADR 0018). */
+            autoPlace?: boolean;
+        } & NodeWriteBatch, options?: WriteOptions): Promise<WriteResult>;
         update(input: {
             nodes: readonly UpdateNodeInput[];
-        }, options?: WriteOptions): Promise<WriteResult>;
+        } & NodeWriteBatch, options?: WriteOptions): Promise<WriteResult>;
         delete(input: {
             nodeIds: readonly string[];
+        }, options?: WriteOptions): Promise<WriteResult>;
+    };
+    connections: {
+        read(input?: {
+            nodeIds?: readonly string[];
+        }, options?: RequestOptions): Promise<{
+            connections: readonly BoardConnection[];
+            revision: number;
+            requestId?: string;
+        }>;
+        create(input: {
+            connections: readonly ConnectionInput[];
+        }, options?: WriteOptions): Promise<WriteResult>;
+        delete(input: {
+            ids: readonly string[];
         }, options?: WriteOptions): Promise<WriteResult>;
     };
     assets: {
@@ -231,11 +256,18 @@ export type BoardChangeEvent = {
     documentUpdate: BoardDocumentUpdate;
 };
 
-// @public (undocumented)
+// @public
 export type BoardConnection = {
     id: string;
     source: string;
     target: string;
+};
+
+// @public (undocumented)
+export type BoardConnectionCreateInput = {
+    source: string;
+    target: string;
+    id?: string;
 };
 
 // @public (undocumented)
@@ -655,6 +687,17 @@ export type CaptureResult = {
 // @public (undocumented)
 export type ChangeOrigin = "api" | "ui" | "plugin" | "agent" | "history" | "load" | (string & {});
 
+// @public
+export function connectedComponents<T extends {
+    id: string;
+}>(items: readonly T[], edges: readonly LayoutEdge[]): T[][];
+
+// @public
+export type ConnectionAnimation = {
+    reveal?: number;
+    retract?: number;
+};
+
 // @public (undocumented)
 export type ConnectionCurve = {
     id: string;
@@ -677,9 +720,17 @@ export type ConnectionLayer = {
     setSelected(id?: string): void;
     setStyle(style: Partial<ConnectionStyle>): void;
     setVisibleBounds(bounds?: WorldBounds): void;
-    upsert(curve: ConnectionCurve): void;
-    remove(id: string): void;
+    upsert(curve: ConnectionCurve, options?: {
+        animate?: boolean;
+    }): void;
+    remove(id: string, options?: {
+        animate?: boolean;
+    }): void;
     hitTest(point: Point, tolerance: number): string | undefined;
+    setAnimation?(animation?: {
+        reveal?: number;
+        retract?: number;
+    }): void;
     destroy(): void;
 };
 
@@ -696,6 +747,8 @@ export type ConnectionsOptions = {
     canInteract?: () => boolean;
     interactionOverlays?: readonly HTMLElement[];
     onDropOnEmpty?: (info: ConnectionDropInfo) => void;
+    animation?: ConnectionAnimation;
+    exitDuration?: number;
 };
 
 // @public (undocumented)
@@ -849,6 +902,9 @@ export type CustomTextureLease = {
 };
 
 // @public (undocumented)
+export const DEFAULT_LAYOUT_SPACING: Readonly<LayoutSpacing>;
+
+// @public (undocumented)
 export const DEFAULT_OPFS_THRESHOLD_BYTES: number;
 
 // @public (undocumented)
@@ -889,6 +945,7 @@ export type DomTransformer = {
 // @public (undocumented)
 export type DomTransformerOptions = {
     overlay: HTMLElement;
+    exitDuration?: number;
     surface?: HTMLElement;
     size?: number;
     classPrefix?: string;
@@ -900,6 +957,9 @@ export interface DownloadPort extends PortLifecycle {
     // (undocumented)
     download(request: BrowserDownloadRequest): void | Promise<void>;
 }
+
+// @public
+export function estimateTextSize(text: string, options?: TextSizeOptions): LayoutSize;
 
 // Warning: (ae-forgotten-export) The symbol "Size" needs to be exported by the entry point browser.d.ts
 // Warning: (ae-forgotten-export) The symbol "MediaLayoutRect" needs to be exported by the entry point browser.d.ts
@@ -959,6 +1019,9 @@ export interface IndexedDbPort extends PortLifecycle {
 }
 
 // @public
+export function interpolateViewport(from: ViewportSnapshot, to: ViewportSnapshot, t: number): ViewportSnapshot;
+
+// @public
 export function isAssetVariant(value: unknown): value is AssetVariant;
 
 // @public (undocumented)
@@ -990,6 +1053,58 @@ export type LabelOverlayOptions = {
     scale?: OverlayScaleMode;
     declutter?: OverlayDeclutter;
     schedule?(callback: () => void): () => void;
+};
+
+// @public (undocumented)
+export type LayeredBlock = {
+    ids: string[];
+    offsets: Map<string, {
+        x: number;
+        y: number;
+    }>;
+    width: number;
+    height: number;
+};
+
+// @public (undocumented)
+export type LayoutEdge = {
+    source: string;
+    target: string;
+};
+
+// @public (undocumented)
+export type LayoutItem = LayoutSize & {
+    id: string;
+};
+
+// @public
+export function layoutLayered(items: readonly (LayoutItem & {
+    order?: number;
+})[], edges: readonly LayoutEdge[], spacing?: Partial<LayoutSpacing>): LayeredBlock;
+
+// @public
+export type LayoutRect = {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+};
+
+// @public (undocumented)
+export type LayoutSide = "right" | "left" | "below" | "above";
+
+// @public (undocumented)
+export type LayoutSize = {
+    width: number;
+    height: number;
+};
+
+// @public (undocumented)
+export type LayoutSpacing = {
+    gap: number;
+    rowGap: number;
+    columnGap: number;
+    groupGap: number;
 };
 
 // Warning: (ae-forgotten-export) The symbol "PixiRuntimeModule" needs to be exported by the entry point browser.d.ts
@@ -1251,7 +1366,8 @@ export type NodeTypeDefinition<Props extends JsonValue = JsonValue> = CustomNode
 
 // @public (undocumented)
 export class NodeTypeNotRegisteredError extends PixiBoardCoreError {
-    constructor(type: string);
+    constructor(type: string, available?: readonly string[]);
+    readonly available?: readonly string[];
 }
 
 // @public (undocumented)
@@ -1382,6 +1498,7 @@ export type OverlayLayerOptions = {
     collapsedClassName?: string;
     wheelSurface?: HTMLElement;
     candidates?(): Iterable<string> | undefined;
+    exitDuration?: number;
     onFlush?(): void;
     schedule?(callback: () => void): () => void;
 };
@@ -1422,6 +1539,14 @@ export interface PixiBoard {
     readonly capabilities: BoardCapabilities;
     // (undocumented)
     capture(input: CaptureInput, options?: RequestOptions): Promise<CaptureResult>;
+    readonly connections: {
+        list(): BoardConnection[];
+        get(id: string): BoardConnection | undefined;
+        incoming(nodeId: string): BoardConnection[];
+        outgoing(nodeId: string): BoardConnection[];
+        create(input: BoardConnectionCreateInput): BoardConnection;
+        remove(id: string): BoardConnection;
+    };
     // (undocumented)
     createConnectionLayer(): Promise<ConnectionLayer>;
     // (undocumented)
@@ -1501,6 +1626,7 @@ export interface PixiBoard {
         zoomAt(screenPoint: Point, factor: number): void;
         fitNodes(nodeIds: string[]): void;
         fitBounds(bounds: WorldBounds): void;
+        animateTo(target: ViewportSnapshot, options?: ViewportAnimationOptions): ViewportAnimation;
         toWorld(point: Point): Point;
         toScreen(point: Point): Point;
     };
@@ -1564,6 +1690,18 @@ export class PixiBoardRenderer {
 
 // @public (undocumented)
 export type PixiBoardRendererOptions = PublicRendererOptions;
+
+// @public
+export function placeGroup(size: LayoutSize, anchor: LayoutRect | undefined, existing: readonly LayoutRect[], spacing?: Partial<LayoutSpacing>): {
+    x: number;
+    y: number;
+};
+
+// @public
+export function placeNear(size: LayoutSize, anchor: LayoutRect, side: LayoutSide, obstacles: readonly LayoutRect[], options?: {
+    gap?: number;
+    spacing?: Partial<LayoutSpacing>;
+}): LayoutRect;
 
 // @public (undocumented)
 export type Point = {
@@ -1721,6 +1859,12 @@ export type PutAssetOptions = {
 };
 
 // @public (undocumented)
+export function rectsBounds(rects: readonly LayoutRect[]): LayoutRect | undefined;
+
+// @public (undocumented)
+export function rectsOverlap(a: LayoutRect, b: LayoutRect, padding?: number): boolean;
+
+// @public (undocumented)
 export type RegisterPreviewRendererOptions = {
     replace?: boolean;
 };
@@ -1811,6 +1955,7 @@ export type SelectionOverlayOptions = {
     groupBox?: boolean;
     groupBoxPadding?: number;
     nodeOutlines?: boolean | "single";
+    exitDuration?: number;
     schedule?(callback: () => void): () => void;
 };
 
@@ -1830,6 +1975,22 @@ export type StoredAssetEntry = {
     createdAt: number;
     updatedAt: number;
     quarantinedAt?: number;
+};
+
+// @public
+export const TEXT_DEFAULTS: {
+    readonly fontSize: 26;
+    readonly lineHeight: 1.3;
+    readonly maxWidth: 480;
+    readonly minWidth: 48;
+};
+
+// @public (undocumented)
+export type TextSizeOptions = {
+    fontSize?: number;
+    lineHeight?: number;
+    width?: number;
+    maxWidth?: number;
 };
 
 // @public (undocumented)
@@ -1880,6 +2041,22 @@ export type TransformSession = {
 };
 
 // @public (undocumented)
+export type ViewportAnimation = {
+    readonly finished: Promise<ViewportAnimationResult>;
+    cancel(): void;
+};
+
+// @public (undocumented)
+export type ViewportAnimationOptions = {
+    duration?: number;
+    easing?: (t: number) => number;
+    signal?: AbortSignal;
+};
+
+// @public
+export type ViewportAnimationResult = "completed" | "interrupted" | "cancelled";
+
+// @public (undocumented)
 export type ViewportChangeEvent = {
     viewport: ViewportSnapshot;
     previousViewport: ViewportSnapshot;
@@ -1901,20 +2078,22 @@ export type WorldBounds = {
 
 // Warnings were encountered during analysis:
 //
-// dist/types-BskqWTyl.d.ts:154:9 - (ae-forgotten-export) The symbol "DocumentLoadOptions_2" needs to be exported by the entry point browser.d.ts
-// dist/types-BskqWTyl.d.ts:154:9 - (ae-forgotten-export) The symbol "WriteOptions" needs to be exported by the entry point browser.d.ts
-// dist/types-BskqWTyl.d.ts:157:13 - (ae-forgotten-export) The symbol "BoardChangeSet" needs to be exported by the entry point browser.d.ts
-// dist/types-BskqWTyl.d.ts:163:9 - (ae-forgotten-export) The symbol "ReadNodesInput" needs to be exported by the entry point browser.d.ts
-// dist/types-BskqWTyl.d.ts:163:9 - (ae-forgotten-export) The symbol "ReadNodesResult" needs to be exported by the entry point browser.d.ts
-// dist/types-BskqWTyl.d.ts:164:9 - (ae-forgotten-export) The symbol "WriteResult" needs to be exported by the entry point browser.d.ts
-// dist/types-BskqWTyl.d.ts:165:13 - (ae-forgotten-export) The symbol "CreateNodeInput" needs to be exported by the entry point browser.d.ts
-// dist/types-BskqWTyl.d.ts:168:13 - (ae-forgotten-export) The symbol "UpdateNodeInput" needs to be exported by the entry point browser.d.ts
-// dist/types-BskqWTyl.d.ts:175:9 - (ae-forgotten-export) The symbol "ReadAssetsResult" needs to be exported by the entry point browser.d.ts
-// dist/types-BskqWTyl.d.ts:182:13 - (ae-forgotten-export) The symbol "AssetRecord" needs to be exported by the entry point browser.d.ts
-// dist/types-BskqWTyl.d.ts:210:9 - (ae-forgotten-export) The symbol "PreviewResult" needs to be exported by the entry point browser.d.ts
-// dist/types.d.ts:193:5 - (ae-forgotten-export) The symbol "BoardCoreOptions" needs to be exported by the entry point browser.d.ts
-// dist/types.d.ts:196:5 - (ae-forgotten-export) The symbol "PreviewService" needs to be exported by the entry point browser.d.ts
-// dist/types.d.ts:197:5 - (ae-forgotten-export) The symbol "CaptureService" needs to be exported by the entry point browser.d.ts
+// dist/types--LHfgVdp.d.ts:179:9 - (ae-forgotten-export) The symbol "DocumentLoadOptions_2" needs to be exported by the entry point browser.d.ts
+// dist/types--LHfgVdp.d.ts:179:9 - (ae-forgotten-export) The symbol "WriteOptions" needs to be exported by the entry point browser.d.ts
+// dist/types--LHfgVdp.d.ts:182:13 - (ae-forgotten-export) The symbol "BoardChangeSet" needs to be exported by the entry point browser.d.ts
+// dist/types--LHfgVdp.d.ts:188:9 - (ae-forgotten-export) The symbol "ReadNodesInput" needs to be exported by the entry point browser.d.ts
+// dist/types--LHfgVdp.d.ts:188:9 - (ae-forgotten-export) The symbol "ReadNodesResult" needs to be exported by the entry point browser.d.ts
+// dist/types--LHfgVdp.d.ts:189:9 - (ae-forgotten-export) The symbol "NodeWriteBatch" needs to be exported by the entry point browser.d.ts
+// dist/types--LHfgVdp.d.ts:189:9 - (ae-forgotten-export) The symbol "WriteResult" needs to be exported by the entry point browser.d.ts
+// dist/types--LHfgVdp.d.ts:190:13 - (ae-forgotten-export) The symbol "CreateNodeInput" needs to be exported by the entry point browser.d.ts
+// dist/types--LHfgVdp.d.ts:194:13 - (ae-forgotten-export) The symbol "UpdateNodeInput" needs to be exported by the entry point browser.d.ts
+// dist/types--LHfgVdp.d.ts:210:13 - (ae-forgotten-export) The symbol "ConnectionInput" needs to be exported by the entry point browser.d.ts
+// dist/types--LHfgVdp.d.ts:217:9 - (ae-forgotten-export) The symbol "ReadAssetsResult" needs to be exported by the entry point browser.d.ts
+// dist/types--LHfgVdp.d.ts:224:13 - (ae-forgotten-export) The symbol "AssetRecord" needs to be exported by the entry point browser.d.ts
+// dist/types--LHfgVdp.d.ts:252:9 - (ae-forgotten-export) The symbol "PreviewResult" needs to be exported by the entry point browser.d.ts
+// dist/types-u4rr1Mjr.d.ts:222:5 - (ae-forgotten-export) The symbol "BoardCoreOptions" needs to be exported by the entry point browser.d.ts
+// dist/types-u4rr1Mjr.d.ts:225:5 - (ae-forgotten-export) The symbol "PreviewService" needs to be exported by the entry point browser.d.ts
+// dist/types-u4rr1Mjr.d.ts:226:5 - (ae-forgotten-export) The symbol "CaptureService" needs to be exported by the entry point browser.d.ts
 
 // (No @packageDocumentation comment for this package)
 

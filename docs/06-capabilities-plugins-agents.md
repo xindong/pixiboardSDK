@@ -118,13 +118,15 @@ BoardCapabilities
 - Agent 友好字段名。
 - 分页、字段投影和 compact response。
 - source content/path 输入翻译。
-- 默认布局意图解析。
+- 批内引用（`ref`）、`near` 与 `connections` 的解析，以及按路径定位的错误（`details.path`）。
+- 写入结果精简与重叠提示，`overview` 概览读取。
 - 错误序列化和多模态 preview 输出。
 
 下沉到 capabilities 的职责：
 
 - 节点与资产关联查询。
 - create/update/delete transaction。
+- 连线读写（ADR 0017），以及同一事务里的摆放与连线（ADR 0018，几何算法在 core 的布局模块）。
 - preview/capture。
 - asset import 和清理。
 - origin、revision 和 ChangeSet。

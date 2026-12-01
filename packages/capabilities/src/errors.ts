@@ -1,5 +1,5 @@
 export type CapabilityErrorCode =
-  | "NODE_NOT_FOUND" | "NODE_TYPE_NOT_REGISTERED" | "NODE_VALIDATION"
+  | "NODE_NOT_FOUND" | "NODE_TYPE_NOT_REGISTERED" | "NODE_VALIDATION" | "CONNECTION_NOT_FOUND"
   | "DOCUMENT_VALIDATION" | "TRANSACTION_CONFLICT"
   | "ASSET_UNAVAILABLE" | "PERMISSION_DENIED" | "BOARD_DESTROYED"
   | "ABORTED" | "CAPABILITY_UNAVAILABLE" | "INVALID_INPUT" | "INTERNAL_ERROR";
@@ -46,10 +46,12 @@ export class BoardDestroyedError extends CapabilityError {
 
 export function mapCoreError(error: unknown): CapabilityError {
   if (isCapabilityError(error)) return error;
-  const { NodeNotFoundError, NodeTypeNotRegisteredError, NodeValidationError, DocumentValidationError, TransactionConflictError } = coreErrors;
+  const { NodeNotFoundError, NodeTypeNotRegisteredError, NodeValidationError, DocumentValidationError, TransactionConflictError, ConnectionNotFoundError, ConnectionValidationError } = coreErrors;
   const message = error instanceof Error ? error.message : String(error);
   const code: CapabilityErrorCode = error instanceof NodeNotFoundError ? "NODE_NOT_FOUND"
     : error instanceof NodeTypeNotRegisteredError ? "NODE_TYPE_NOT_REGISTERED"
+    : error instanceof ConnectionNotFoundError ? "CONNECTION_NOT_FOUND"
+    : error instanceof ConnectionValidationError ? "INVALID_INPUT"
     : error instanceof NodeValidationError ? "NODE_VALIDATION"
     : error instanceof DocumentValidationError ? "DOCUMENT_VALIDATION"
     : error instanceof TransactionConflictError ? "TRANSACTION_CONFLICT"
@@ -61,7 +63,9 @@ export function mapCoreError(error: unknown): CapabilityError {
     : error instanceof Error && error.name === "PermissionDeniedError" ? "PERMISSION_DENIED"
     : error instanceof Error && error.name === "BoardDestroyedError" ? "BOARD_DESTROYED"
     : "INTERNAL_ERROR";
-  return new CapabilityError(code, message);
+  // Facts that let a caller (or an agent) correct the input without guessing.
+  const details = error instanceof NodeTypeNotRegisteredError && error.available ? { available: [...error.available] } : undefined;
+  return new CapabilityError(code, message, details);
 }
 
 import * as coreErrors from "@pixi-board/core";

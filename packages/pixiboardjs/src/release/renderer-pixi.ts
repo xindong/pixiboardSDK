@@ -4,6 +4,9 @@ import type { ConnectionCurve, ConnectionStyle } from "@pixi-board/core";
 export type { ConnectionCurve, ConnectionStyle } from "@pixi-board/core";
 export { createPixiApplicationFactory, loadPixiRuntime } from "../../../renderer-pixi/src/pixi-adapter";
 
+/** Reveal / retract durations in milliseconds; 0 or omitted disables that direction. */
+export type ConnectionAnimation = { reveal?: number; retract?: number };
+
 /** Public, host-agnostic renderer configuration. Internal renderer ports remain bundled implementation details. */
 export type PixiBoardRendererOptions = Readonly<Record<string, unknown>>;
 
@@ -13,9 +16,10 @@ export declare class ConnectionRenderLayer {
   setSelected(id?: string): void;
   setStyle(style: Partial<ConnectionStyle>): void;
   setVisibleBounds(bounds?: WorldBounds): void;
-  upsert(curve: ConnectionCurve): void;
-  remove(id: string): void;
+  upsert(curve: ConnectionCurve, options?: { animate?: boolean }): void;
+  remove(id: string, options?: { animate?: boolean }): void;
   hitTest(point: Point, tolerance: number): string | undefined;
+  setAnimation(animation?: ConnectionAnimation): void;
   destroy(): void;
 }
 

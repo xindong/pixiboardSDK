@@ -1,5 +1,8 @@
+import type { ViewportAnimation, ViewportAnimationOptions } from "./viewport-animation";
 import type {
   AssetRef,
+  BoardConnection,
+  BoardConnectionCreateInput,
   ConnectionCurve,
   ConnectionStyle,
   BoardChangeEvent,
@@ -74,9 +77,13 @@ export type ConnectionLayer = {
   setSelected(id?: string): void;
   setStyle(style: Partial<ConnectionStyle>): void;
   setVisibleBounds(bounds?: WorldBounds): void;
-  upsert(curve: ConnectionCurve): void;
-  remove(id: string): void;
+  /** `animate` reveals the connection along its path (see setAnimation). */
+  upsert(curve: ConnectionCurve, options?: { animate?: boolean }): void;
+  /** `animate` retracts the connection before removing it (see setAnimation). */
+  remove(id: string, options?: { animate?: boolean }): void;
   hitTest(point: Point, tolerance: number): string | undefined;
+  /** Reveal / retract durations in milliseconds. Optional for custom renderers. */
+  setAnimation?(animation?: { reveal?: number; retract?: number }): void;
   destroy(): void;
 };
 
@@ -383,6 +390,12 @@ export interface PixiBoard {
     zoomAt(screenPoint: Point, factor: number): void;
     fitNodes(nodeIds: string[]): void;
     fitBounds(bounds: WorldBounds): void;
+    /**
+     * Animates to `target`. Stops (resolving "interrupted") when anything else
+     * moves the viewport, e.g. the user panning; a newer call cancels the
+     * previous one. Jumps immediately when the user prefers reduced motion.
+     */
+    animateTo(target: ViewportSnapshot, options?: ViewportAnimationOptions): ViewportAnimation;
     toWorld(point: Point): Point;
     toScreen(point: Point): Point;
   };
@@ -394,6 +407,15 @@ export interface PixiBoard {
     clear(): void;
   };
   createConnectionLayer(): Promise<ConnectionLayer>;
+  /** Connections between nodes, stored as first-class document data (ADR 0017). */
+  readonly connections: {
+    list(): BoardConnection[];
+    get(id: string): BoardConnection | undefined;
+    incoming(nodeId: string): BoardConnection[];
+    outgoing(nodeId: string): BoardConnection[];
+    create(input: BoardConnectionCreateInput): BoardConnection;
+    remove(id: string): BoardConnection;
+  };
   readonly document: {
     getRevision(): number;
     getMetadata(): BoardDocument["metadata"];

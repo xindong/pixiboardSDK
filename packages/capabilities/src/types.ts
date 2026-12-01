@@ -1,5 +1,5 @@
-import type { AssetRecord, AssetRef, BoardChangeSet, BoardCore, BoardDocument, BoardNode, BoardNodeCreateInput, BoardNodePatch, ContentFit, JsonValue, NodeListFilter, ViewportSnapshot } from "@pixi-board/core";
-export type { AssetRecord, BoardChangeSet, BoardNode, JsonValue } from "@pixi-board/core";
+import type { AssetRecord, AssetRef, BoardChangeSet, BoardConnection, BoardCore, LayoutSide, LayoutSpacing, BoardDocument, BoardNode, BoardNodeCreateInput, BoardNodePatch, ContentFit, JsonValue, NodeListFilter, ViewportSnapshot } from "@pixi-board/core";
+export type { AssetRecord, BoardChangeSet, BoardConnection, BoardNode, JsonValue } from "@pixi-board/core";
 
 export type RequestOptions = { signal?: AbortSignal; requestId?: string };
 export type WriteOptions = RequestOptions & {
@@ -75,7 +75,20 @@ export type AssetImportService = (
   options: RequestOptions,
 ) => Promise<ImportedAsset> | ImportedAsset;
 
+/** Put a node beside another node (ADR 0018). If the spot is taken it keeps moving along that side. */
+export type NodePlacement = { near: string; side?: LayoutSide; gap?: number };
+/** A connection to create in the same transaction as a node write (ADR 0017). */
+export type ConnectionInput = { source: string; target: string; id?: string };
+/** Batch options shared by nodes.create and nodes.update. */
+export type NodeWriteBatch = {
+  /** Created in the same transaction, after nodes are written and placed. */
+  connections?: readonly ConnectionInput[];
+  /** Spacing used by placement; defaults to DEFAULT_LAYOUT_SPACING. */
+  spacing?: Partial<LayoutSpacing>;
+};
+
 type DirectCreateNodeInput = BoardNodeCreateInput & {
+  placement?: NodePlacement;
   /** Persisted with the node in one transaction; explicit assetRefs are preserved. */
   asset?: AssetRecord;
   source?: undefined;
@@ -86,18 +99,21 @@ type SourceCreateNodeInput = Omit<BoardNodeCreateInput, "x" | "y" | "width" | "h
   width?: number;
   height?: number;
   asset?: undefined;
+  placement?: NodePlacement;
   /** Unified browser/Agent/path import path. Geometry is inferred unless supplied. */
   source: AssetImportSource;
 };
 export type CreateNodeInput = DirectCreateNodeInput | SourceCreateNodeInput;
 export type UpdateNodeInput = {
   id: string;
+  /** Move the node beside another node; ignored when the patch sets x or y. */
+  placement?: NodePlacement;
   patch: BoardNodePatch;
   asset?: AssetRecord;
   source?: AssetImportSource;
 };
 export type ChangeSet = BoardChangeSet;
-export type WriteResult = { changed: boolean; nodes: readonly BoardNode[]; assets?: readonly AssetRecord[]; deletedNodeIds?: readonly string[]; deletedAssetIds?: readonly string[]; revision: number; changeSet?: BoardChangeSet; requestId?: string };
+export type WriteResult = { changed: boolean; nodes: readonly BoardNode[]; assets?: readonly AssetRecord[]; deletedNodeIds?: readonly string[]; deletedAssetIds?: readonly string[]; connections?: readonly BoardConnection[]; deletedConnectionIds?: readonly string[]; revision: number; changeSet?: BoardChangeSet; requestId?: string };
 export type PreviewResult = { nodeId: string; dataUrl: string; mimeType: string; width?: number; height?: number; revision: number; requestId?: string };
 export type CaptureResult = { dataUrl: string; mimeType: string; width?: number; height?: number; revision: number; requestId?: string };
 export type PreviewService = (input: { nodeId: string; maxWidth?: number; maxHeight?: number; frameNumber?: number; fps?: number }, options: RequestOptions) => Promise< Omit<PreviewResult, "revision" | "requestId"> > | Omit<PreviewResult, "revision" | "requestId">;
@@ -105,7 +121,13 @@ export type CaptureService = (input: JsonValue, options: RequestOptions) => Prom
 export type BoardCapabilities = {
   availability: { preview: boolean; capture: boolean; import: boolean };
   document: { snapshot(options?: RequestOptions): Promise<Readonly<BoardDocument>>; load(input: unknown, options?: DocumentLoadOptions & WriteOptions): Promise<{ changed: boolean; revision: number; changeSet: BoardChangeSet; requestId?: string }>; validate(input: unknown, options?: RequestOptions): Promise<BoardDocument> };
-  nodes: { read(input?: ReadNodesInput, options?: RequestOptions): Promise<ReadNodesResult>; create(input: { nodes: readonly CreateNodeInput[] }, options?: WriteOptions): Promise<WriteResult>; update(input: { nodes: readonly UpdateNodeInput[] }, options?: WriteOptions): Promise<WriteResult>; delete(input: { nodeIds: readonly string[] }, options?: WriteOptions): Promise<WriteResult> };
+  nodes: { read(input?: ReadNodesInput, options?: RequestOptions): Promise<ReadNodesResult>; create(input: { nodes: readonly CreateNodeInput[]; /** Place nodes given without x and y next to related nodes or existing content (ADR 0018). */ autoPlace?: boolean } & NodeWriteBatch, options?: WriteOptions): Promise<WriteResult>; update(input: { nodes: readonly UpdateNodeInput[] } & NodeWriteBatch, options?: WriteOptions): Promise<WriteResult>; delete(input: { nodeIds: readonly string[] }, options?: WriteOptions): Promise<WriteResult> };
+  /** Connections between nodes (ADR 0017). */
+  connections: {
+    read(input?: { nodeIds?: readonly string[] }, options?: RequestOptions): Promise<{ connections: readonly BoardConnection[]; revision: number; requestId?: string }>;
+    create(input: { connections: readonly ConnectionInput[] }, options?: WriteOptions): Promise<WriteResult>;
+    delete(input: { ids: readonly string[] }, options?: WriteOptions): Promise<WriteResult>;
+  };
   assets: { read(input?: { ids?: readonly string[]; kinds?: readonly string[]; limit?: number; cursor?: string }, options?: RequestOptions): Promise<ReadAssetsResult>; upsert(input: { assets: readonly AssetRecord[] }, options?: WriteOptions): Promise<WriteResult>; remove(input: { assetIds: readonly string[] }, options?: WriteOptions): Promise<WriteResult> };
   selection: { get(options?: RequestOptions): Promise<readonly string[]>; set(nodeIds: readonly string[], options?: WriteOptions): Promise<{ nodeIds: readonly string[]; requestId?: string }> };
   viewport: { get(options?: RequestOptions): Promise<ViewportSnapshot>; set(viewport: ViewportSnapshot, options?: WriteOptions): Promise<{ viewport: ViewportSnapshot; requestId?: string }> };

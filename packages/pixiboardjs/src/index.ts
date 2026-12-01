@@ -1,3 +1,4 @@
+import { animateViewport } from "./viewport-animation";
 import {
   BoardCore,
   NodeNotFoundError,
@@ -41,6 +42,29 @@ import type {
 export * from "./errors";
 export type * from "./types";
 export type { AssetImportRequest, AssetImportService, AssetImportSource, ImportedAsset } from "@pixi-board/capabilities";
+export {
+  arrangeGroup,
+  connectedComponents,
+  DEFAULT_LAYOUT_SPACING,
+  estimateTextSize,
+  layoutLayered,
+  placeGroup,
+  placeNear,
+  rectsBounds,
+  rectsOverlap,
+  TEXT_DEFAULTS,
+  type BoardConnection,
+  type BoardConnectionCreateInput,
+  type LayeredBlock,
+  type LayoutEdge,
+  type LayoutItem,
+  type LayoutRect,
+  type LayoutSide,
+  type LayoutSize,
+  type LayoutSpacing,
+  type TextSizeOptions,
+} from "@pixi-board/core";
+export { interpolateViewport, type ViewportAnimation, type ViewportAnimationOptions, type ViewportAnimationResult } from "./viewport-animation";
 export {
   isAssetVariant,
   isContentFit,
@@ -170,8 +194,10 @@ class PixiBoardFacade implements PixiBoard {
   readonly viewport: PixiBoard["viewport"];
   readonly history: PixiBoard["history"];
   readonly document: PixiBoard["document"];
+  readonly connections: PixiBoard["connections"];
 
   private lifecycle: BoardLifecycleState = "created";
+  private viewportAnimation?: { cancel(): void };
   private readonly abortController = new AbortController();
   private readonly core: BoardCore;
   private readonly events = new EventHub();
@@ -276,6 +302,16 @@ class PixiBoardFacade implements PixiBoard {
       zoomAt: (point, factor) => { this.assertAlive(); this.core.viewport.zoomAt(point, factor); },
       fitNodes: (ids) => { this.assertAlive(); this.core.viewport.fitNodes(ids); },
       fitBounds: (bounds) => { this.assertAlive(); this.core.viewport.fitBounds(bounds); },
+      animateTo: (target, animationOptions) => {
+        this.assertAlive();
+        this.viewportAnimation?.cancel();
+        const animation = animateViewport({ get: () => this.core.viewport.get(), set: (value) => { if (!this.signal.aborted) this.core.viewport.set(value); } }, target, {
+          ...animationOptions,
+          signal: combineSignals(this.signal, animationOptions?.signal),
+        });
+        this.viewportAnimation = animation;
+        return animation;
+      },
       toWorld: (point) => { this.assertAlive(); return this.core.viewport.toWorld(point); },
       toScreen: (point) => { this.assertAlive(); return this.core.viewport.toScreen(point); },
     };
@@ -285,6 +321,14 @@ class PixiBoardFacade implements PixiBoard {
       undo: () => { this.assertAlive(); return this.core.history.undo(); },
       redo: () => { this.assertAlive(); return this.core.history.redo(); },
       clear: () => { this.assertAlive(); this.core.history.clear(); },
+    };
+    this.connections = {
+      list: () => { this.assertAlive(); return this.core.connections.list(); },
+      get: (id) => { this.assertAlive(); return this.core.connections.get(id); },
+      incoming: (nodeId) => { this.assertAlive(); return this.core.connections.incoming(nodeId); },
+      outgoing: (nodeId) => { this.assertAlive(); return this.core.connections.outgoing(nodeId); },
+      create: (input) => { this.assertAlive(); return this.core.connections.create(input); },
+      remove: (id) => { this.assertAlive(); return this.core.connections.remove(id); },
     };
     this.document = {
       getRevision: () => { this.assertAlive(); return this.core.document.getRevision(); },
@@ -713,6 +757,11 @@ function scopeCapabilities(
       update: (input, value) => { assertAlive(); return capabilities.nodes.update(input, options(value)); },
       delete: (input, value) => { assertAlive(); return capabilities.nodes.delete(input, options(value)); },
     },
+    connections: {
+      read: (input, value) => { assertAlive(); return capabilities.connections.read(input, options(value)); },
+      create: (input, value) => { assertAlive(); return capabilities.connections.create(input, options(value)); },
+      delete: (input, value) => { assertAlive(); return capabilities.connections.delete(input, options(value)); },
+    },
     assets: {
       read: (input, value) => { assertAlive(); return capabilities.assets.read(input, options(value)); },
       upsert: (input, value) => { assertAlive(); return capabilities.assets.upsert(input, options(value)); },
@@ -741,4 +790,15 @@ function scopeCapabilities(
       capture: (input, value) => { assertAlive(); return capabilities.capture.capture(input, options(value)); },
     },
   };
+}
+
+/** Aborts when either signal aborts (AbortSignal.any is missing on older WebViews). */
+function combineSignals(primary: AbortSignal, extra?: AbortSignal): AbortSignal {
+  if (!extra) return primary;
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  if (primary.aborted || extra.aborted) abort();
+  primary.addEventListener("abort", abort, { once: true });
+  extra.addEventListener("abort", abort, { once: true });
+  return controller.signal;
 }

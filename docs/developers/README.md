@@ -290,13 +290,23 @@ const mediaRenderer = (kind: MediaKind): CustomNodeRenderer<MediaProps> => ({
 ```ts
 import { createPixiBoardAgentTools } from "pixiboardjs/agent-tools";
 
-const tools = createPixiBoardAgentTools(board.capabilities);
-const result = await tools.call("canvas.read", { limit: 50, fields: ["id", "type", "x", "y"] });
-await tools.call("canvas.write", {
+const tools = createPixiBoardAgentTools(board.capabilities, { nodeTypes: ["app.rect", "text"] });
+// 一次拿到全画布：节点位置大小、所有连线、新内容的建议落点 nextFreeSpot
+const overview = await tools.call("canvas.read", { type: "overview" });
+// 一次调用完成「建节点 + 摆放 + 连线」：不传 x / y 会自动摆放且不重叠；ref 在本次调用内互相引用
+const result = await tools.call("canvas.write", {
   type: "create",
-  nodes: [{ type: "app.rect", x: 0, y: 0, width: 100, height: 60, props: { fill: 0x52d68e } }],
+  nodes: [
+    { ref: "q", type: "text", content: "问题" },
+    { ref: "a", type: "text", content: "答案" },
+    { type: "app.rect", width: 100, height: 60, near: { node: "a", side: "below" }, props: { fill: 0x52d68e } },
+  ],
+  connections: [{ from: "q", to: "a" }],
 });
+// result.data：每个节点的最终 position / size（带 ref）、新建的 connections、warnings（如重叠）
 ```
+
+写入是整体原子的：任何一项出错整批不生效，错误的 `details.path` 指出是哪一项（如 `nodes[1].type`）。行为约定见 [ADR 0018](../adr/0018-agent-write-placement-and-results.md)。
 
 `agent-tools` 只提供工具定义、JSON Schema、校验和调用适配，不内置 MCP、HTTP 或 WebSocket server；传输由你的 Agent harness 负责。
 
