@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.0-alpha.9
+
+### Minor Changes
+
+- 70b340d: Agent tools write a whole result in one call (ADR 0018). `canvas.write` accepts `ref` (a name for a node within the call), `near` (place beside another node) and batch-level `connections`; nodes given without `x`/`y` are auto-placed beside an existing node they connect to, otherwise right of existing content, never overlapping, with connected batch nodes layered left to right. `delete` takes `connectionIds`, and `nodeIds` becomes optional. `canvas.read` adds `type: "overview"` (every node's geometry, all connections, bounds and `nextFreeSpot`), and `type: "nodes"` results include related connections. Every schema parameter is documented; `createCanvasSchemas({ nodeTypes })` and `createPixiBoardAgentTools(capabilities, { nodeTypes, autoPlace })` turn registered types into an enum and error hints. Errors carry `details.path` (for example `nodes[1].type`) and, for unknown types, `details.available`.
+
+  Breaking for agent callers: write results are compact — each node's `position`, `size` and `ref`, created `connections` and `warnings` (such as overlaps) — and no longer include `changeSet` or `changed`. A text node's `content` is now its text (`props.text`) instead of an imported file; use `source: { type: "content" }` to import text as a file. Auto-placement is on by default; pass `autoPlace: false` to keep the previous `(0, 0)` default.
+
+- 70b340d: Connections are first-class document data (ADR 0017): `BoardCore.connections` and `board.connections` (`list`, `get`, `incoming`, `outgoing`, `create`, `remove`) validate endpoints, skip same-direction duplicates and join transactions and undo history; storage stays `metadata.connections`, so existing boards need no migration. Capabilities add `connections.read / create / delete`, and `nodes.create / nodes.update` accept `connections`, a per-node `placement: { near, side, gap }` and (create) `autoPlace`, all applied in the same transaction. `attachConnections` now writes through core.
+
+  New layout helpers shared by agents and host UI: `estimateTextSize`, `placeNear`, `arrangeGroup`, `layoutLayered`, `connectedComponents`, `placeGroup`, `rectsOverlap`, `rectsBounds`, `DEFAULT_LAYOUT_SPACING` and `TEXT_DEFAULTS`. Node types may declare `autoSize`; text without a size is measured from its content, and media given only a width (or height) keeps the asset's aspect ratio. The built-in text renderer sets `fontSize` explicitly to `TEXT_DEFAULTS.fontSize` (26, the previous Pixi default, so rendering is unchanged).
+
+  Motion: `attachConnections({ animation: { reveal, retract } })` reveals connections created after load along their path and retracts removed ones (loading never animates); `attachSelectionOverlay`, `attachDomTransformer`, `attachOverlayLayer` and `attachConnections` accept `exitDuration`, leaving a `data-state="leaving"` copy of removed elements for CSS exit transitions; `board.viewport.animateTo(target, { duration, easing, signal })` animates the viewport and yields as soon as anything else moves it. All motion is skipped when the user prefers reduced motion. `NodeTypeNotRegisteredError` now lists the registered types.
+
 ## 0.1.0-alpha.8
 
 ### Patch Changes

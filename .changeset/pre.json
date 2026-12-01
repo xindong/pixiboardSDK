@@ -20,9 +20,11 @@
     "@pixi-board/preview-browser": "0.0.0"
   },
   "changesets": [
+    "agent-write-placement",
     "bright-trees-smile",
     "browser-persistence-concurrent-variants",
     "connection-drop-on-empty",
+    "connections-layout-motion",
     "connections-node-agent",
     "generic-asset-previews",
     "media-import-preview",
