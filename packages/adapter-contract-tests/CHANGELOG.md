@@ -1,5 +1,11 @@
 # @pixi-board/adapter-contract-tests
 
+## 0.0.1-alpha.9
+
+### Patch Changes
+
+- @pixi-board/core@0.1.0-alpha.10
+
 ## 0.0.1-alpha.8
 
 ### Patch Changes

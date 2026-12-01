@@ -34,6 +34,7 @@
     "resize-policy-transformer",
     "single-public-package",
     "site-import-model-preview-fixes",
+    "snapping-motion-grid",
     "viewport-virtualization-lod"
   ]
 }
