@@ -11,9 +11,24 @@ export type AgentCallOptions = RequestOptions & {
     origin?: string;
 };
 
+// @public
+export type AgentConnectionInput = {
+    from: string;
+    to: string;
+};
+
+// @public
+export type AgentNear = {
+    node: string;
+    side?: LayoutSide;
+    gap?: number;
+};
+
 // @public (undocumented)
 export type AgentNodeCreate = {
     id?: string;
+    ref?: string;
+    near?: AgentNear;
     type: string;
     name?: string;
     content?: string;
@@ -67,6 +82,12 @@ export type AgentTools = {
 };
 
 // @public (undocumented)
+export type AgentToolsOptions = {
+    nodeTypes?: readonly string[];
+    autoPlace?: boolean;
+};
+
+// @public (undocumented)
 export type BoardCapabilities = {
     availability: {
         preview: boolean;
@@ -86,13 +107,29 @@ export type BoardCapabilities = {
     nodes: {
         read(input?: ReadNodesInput, options?: RequestOptions): Promise<ReadNodesResult>;
         create(input: {
-            nodes: readonly CreateNodeInput[];
-        }, options?: WriteOptions): Promise<WriteResult>;
+            nodes: readonly CreateNodeInput[]; /** Place nodes given without x and y next to related nodes or existing content (ADR 0018). */
+            autoPlace?: boolean;
+        } & NodeWriteBatch, options?: WriteOptions): Promise<WriteResult>;
         update(input: {
             nodes: readonly UpdateNodeInput[];
-        }, options?: WriteOptions): Promise<WriteResult>;
+        } & NodeWriteBatch, options?: WriteOptions): Promise<WriteResult>;
         delete(input: {
             nodeIds: readonly string[];
+        }, options?: WriteOptions): Promise<WriteResult>;
+    };
+    connections: {
+        read(input?: {
+            nodeIds?: readonly string[];
+        }, options?: RequestOptions): Promise<{
+            connections: readonly BoardConnection[];
+            revision: number;
+            requestId?: string;
+        }>;
+        create(input: {
+            connections: readonly ConnectionInput[];
+        }, options?: WriteOptions): Promise<WriteResult>;
+        delete(input: {
+            ids: readonly string[];
         }, options?: WriteOptions): Promise<WriteResult>;
     };
     assets: {
@@ -150,12 +187,12 @@ export type CanvasOutput = {
     type: string;
     revision: number;
     requestId?: string;
-    changed?: boolean;
     nodes?: CompactNode[];
     assets?: CompactAsset[];
+    connections?: CompactConnection[];
     deletedNodeIds?: string[];
-    deletedAssetIds?: string[];
-    changeSet?: BoardChangeSet;
+    deletedConnectionIds?: string[];
+    warnings?: string[];
     page?: {
         hasMore: boolean;
         nextCursor?: string;
@@ -177,7 +214,39 @@ export type CanvasOutput = {
 };
 
 // @public (undocumented)
+export type CanvasOverview = {
+    type: "overview";
+    revision: number;
+    nodeCount: number;
+    byType: Record<string, number>;
+    bounds?: {
+        x: number;
+        y: number;
+        width: number;
+        height: number;
+    };
+    nextFreeSpot: {
+        x: number;
+        y: number;
+    };
+    nodes: Array<{
+        id: string;
+        type: string;
+        name?: string;
+        x: number;
+        y: number;
+        width: number;
+        height: number;
+    }>;
+    connections: CompactConnection[];
+    truncated?: string;
+    requestId?: string;
+};
+
+// @public (undocumented)
 export type CanvasReadInput = {
+    type: "overview";
+} | {
     type: "nodes";
     ids?: string[];
     types?: string[];
@@ -203,6 +272,7 @@ export type CanvasReadInput = {
 // @public (undocumented)
 export const canvasReadSchema: {
     oneOf: {
+        description?: string | undefined;
         type: string;
         additionalProperties: boolean;
         properties: Record<string, unknown>;
@@ -211,20 +281,29 @@ export const canvasReadSchema: {
 };
 
 // @public (undocumented)
+export type CanvasSchemaOptions = {
+    nodeTypes?: readonly string[];
+};
+
+// @public (undocumented)
 export type CanvasWriteInput = {
     type: "create";
-    nodes: Array<AgentNodeCreate>;
+    nodes?: Array<AgentNodeCreate>;
+    connections?: AgentConnectionInput[];
 } | {
     type: "update";
-    nodes: Array<AgentNodeUpdate>;
+    nodes?: Array<AgentNodeUpdate>;
+    connections?: AgentConnectionInput[];
 } | {
     type: "delete";
-    nodeIds: string[];
+    nodeIds?: string[];
+    connectionIds?: string[];
 };
 
 // @public (undocumented)
 export const canvasWriteSchema: {
     oneOf: {
+        description?: string | undefined;
         type: string;
         additionalProperties: boolean;
         properties: Record<string, unknown>;
@@ -240,8 +319,16 @@ export type CompactAsset = {
 };
 
 // @public (undocumented)
+export type CompactConnection = {
+    id: string;
+    from: string;
+    to: string;
+};
+
+// @public (undocumented)
 export type CompactNode = {
     id: string;
+    ref?: string;
     type: string;
     name?: string;
     position?: {
@@ -260,28 +347,57 @@ export type CompactNode = {
 };
 
 // @public (undocumented)
-export function createPixiBoardAgentTools(capabilities: BoardCapabilities): AgentTools;
+export function createCanvasSchemas(options?: CanvasSchemaOptions): {
+    "canvas.read": {
+        oneOf: {
+            description?: string | undefined;
+            type: string;
+            additionalProperties: boolean;
+            properties: Record<string, unknown>;
+            required: string[];
+        }[];
+    };
+    "canvas.write": {
+        oneOf: {
+            description?: string | undefined;
+            type: string;
+            additionalProperties: boolean;
+            properties: Record<string, unknown>;
+            required: string[];
+        }[];
+    };
+};
+
+// @public
+export function createPixiBoardAgentTools(capabilities: BoardCapabilities, options?: AgentToolsOptions): AgentTools;
+
+// @public (undocumented)
+export const NODE_FIELDS: readonly ["position", "size", "rotation", "zIndex", "fit", "assetRefs", "props"];
 
 // Warnings were encountered during analysis:
 //
-// dist/agent-tools.d.ts:43:5 - (ae-forgotten-export) The symbol "AssetImportSource" needs to be exported by the entry point agent-tools.d.ts
-// dist/agent-tools.d.ts:57:5 - (ae-forgotten-export) The symbol "ContentFit" needs to be exported by the entry point agent-tools.d.ts
-// dist/agent-tools.d.ts:58:5 - (ae-forgotten-export) The symbol "JsonValue" needs to be exported by the entry point agent-tools.d.ts
-// dist/agent-tools.d.ts:100:5 - (ae-forgotten-export) The symbol "AssetRef" needs to be exported by the entry point agent-tools.d.ts
-// dist/types-BskqWTyl.d.ts:153:9 - (ae-forgotten-export) The symbol "BoardDocument" needs to be exported by the entry point agent-tools.d.ts
-// dist/types-BskqWTyl.d.ts:154:9 - (ae-forgotten-export) The symbol "DocumentLoadOptions" needs to be exported by the entry point agent-tools.d.ts
-// dist/types-BskqWTyl.d.ts:154:9 - (ae-forgotten-export) The symbol "WriteOptions" needs to be exported by the entry point agent-tools.d.ts
-// dist/types-BskqWTyl.d.ts:157:13 - (ae-forgotten-export) The symbol "BoardChangeSet" needs to be exported by the entry point agent-tools.d.ts
-// dist/types-BskqWTyl.d.ts:163:9 - (ae-forgotten-export) The symbol "ReadNodesInput" needs to be exported by the entry point agent-tools.d.ts
-// dist/types-BskqWTyl.d.ts:163:9 - (ae-forgotten-export) The symbol "ReadNodesResult" needs to be exported by the entry point agent-tools.d.ts
-// dist/types-BskqWTyl.d.ts:164:9 - (ae-forgotten-export) The symbol "WriteResult" needs to be exported by the entry point agent-tools.d.ts
-// dist/types-BskqWTyl.d.ts:165:13 - (ae-forgotten-export) The symbol "CreateNodeInput" needs to be exported by the entry point agent-tools.d.ts
-// dist/types-BskqWTyl.d.ts:168:13 - (ae-forgotten-export) The symbol "UpdateNodeInput" needs to be exported by the entry point agent-tools.d.ts
-// dist/types-BskqWTyl.d.ts:175:9 - (ae-forgotten-export) The symbol "ReadAssetsResult" needs to be exported by the entry point agent-tools.d.ts
-// dist/types-BskqWTyl.d.ts:182:13 - (ae-forgotten-export) The symbol "AssetRecord" needs to be exported by the entry point agent-tools.d.ts
-// dist/types-BskqWTyl.d.ts:196:9 - (ae-forgotten-export) The symbol "ViewportSnapshot" needs to be exported by the entry point agent-tools.d.ts
-// dist/types-BskqWTyl.d.ts:210:9 - (ae-forgotten-export) The symbol "PreviewResult" needs to be exported by the entry point agent-tools.d.ts
-// dist/types-BskqWTyl.d.ts:220:9 - (ae-forgotten-export) The symbol "CaptureResult" needs to be exported by the entry point agent-tools.d.ts
+// dist/agent-tools.d.ts:50:5 - (ae-forgotten-export) The symbol "LayoutSide" needs to be exported by the entry point agent-tools.d.ts
+// dist/agent-tools.d.ts:62:5 - (ae-forgotten-export) The symbol "AssetImportSource" needs to be exported by the entry point agent-tools.d.ts
+// dist/agent-tools.d.ts:76:5 - (ae-forgotten-export) The symbol "ContentFit" needs to be exported by the entry point agent-tools.d.ts
+// dist/agent-tools.d.ts:77:5 - (ae-forgotten-export) The symbol "JsonValue" needs to be exported by the entry point agent-tools.d.ts
+// dist/agent-tools.d.ts:126:5 - (ae-forgotten-export) The symbol "AssetRef" needs to be exported by the entry point agent-tools.d.ts
+// dist/types--LHfgVdp.d.ts:178:9 - (ae-forgotten-export) The symbol "BoardDocument" needs to be exported by the entry point agent-tools.d.ts
+// dist/types--LHfgVdp.d.ts:179:9 - (ae-forgotten-export) The symbol "DocumentLoadOptions" needs to be exported by the entry point agent-tools.d.ts
+// dist/types--LHfgVdp.d.ts:179:9 - (ae-forgotten-export) The symbol "WriteOptions" needs to be exported by the entry point agent-tools.d.ts
+// dist/types--LHfgVdp.d.ts:182:13 - (ae-forgotten-export) The symbol "BoardChangeSet" needs to be exported by the entry point agent-tools.d.ts
+// dist/types--LHfgVdp.d.ts:188:9 - (ae-forgotten-export) The symbol "ReadNodesInput" needs to be exported by the entry point agent-tools.d.ts
+// dist/types--LHfgVdp.d.ts:188:9 - (ae-forgotten-export) The symbol "ReadNodesResult" needs to be exported by the entry point agent-tools.d.ts
+// dist/types--LHfgVdp.d.ts:189:9 - (ae-forgotten-export) The symbol "NodeWriteBatch" needs to be exported by the entry point agent-tools.d.ts
+// dist/types--LHfgVdp.d.ts:189:9 - (ae-forgotten-export) The symbol "WriteResult" needs to be exported by the entry point agent-tools.d.ts
+// dist/types--LHfgVdp.d.ts:190:13 - (ae-forgotten-export) The symbol "CreateNodeInput" needs to be exported by the entry point agent-tools.d.ts
+// dist/types--LHfgVdp.d.ts:194:13 - (ae-forgotten-export) The symbol "UpdateNodeInput" needs to be exported by the entry point agent-tools.d.ts
+// dist/types--LHfgVdp.d.ts:205:13 - (ae-forgotten-export) The symbol "BoardConnection" needs to be exported by the entry point agent-tools.d.ts
+// dist/types--LHfgVdp.d.ts:210:13 - (ae-forgotten-export) The symbol "ConnectionInput" needs to be exported by the entry point agent-tools.d.ts
+// dist/types--LHfgVdp.d.ts:217:9 - (ae-forgotten-export) The symbol "ReadAssetsResult" needs to be exported by the entry point agent-tools.d.ts
+// dist/types--LHfgVdp.d.ts:224:13 - (ae-forgotten-export) The symbol "AssetRecord" needs to be exported by the entry point agent-tools.d.ts
+// dist/types--LHfgVdp.d.ts:238:9 - (ae-forgotten-export) The symbol "ViewportSnapshot" needs to be exported by the entry point agent-tools.d.ts
+// dist/types--LHfgVdp.d.ts:252:9 - (ae-forgotten-export) The symbol "PreviewResult" needs to be exported by the entry point agent-tools.d.ts
+// dist/types--LHfgVdp.d.ts:262:9 - (ae-forgotten-export) The symbol "CaptureResult" needs to be exported by the entry point agent-tools.d.ts
 
 // (No @packageDocumentation comment for this package)
 

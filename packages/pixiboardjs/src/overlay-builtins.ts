@@ -1,3 +1,4 @@
+import { leaveGhost } from "./overlay-exit";
 import type { BoardNode, JsonValue } from "@pixi-board/core";
 import { attachOverlayLayer, type OverlayLayer } from "./overlay-layer";
 import { resolveOverlayBounds, type OverlayAnchor, type OverlayDeclutter, type OverlayScaleMode } from "./overlay-projection";
@@ -21,6 +22,12 @@ export type SelectionOverlayOptions = {
    * Defaults to true.
    */
   nodeOutlines?: boolean | "single";
+  /**
+   * Leave a copy of a removed element in place for this many milliseconds,
+   * marked `data-state="leaving"`, so the host can animate it out in CSS.
+   * Off by default; skipped when the user prefers reduced motion.
+   */
+  exitDuration?: number;
   schedule?(callback: () => void): () => void;
 };
 
@@ -49,6 +56,7 @@ export function attachSelectionOverlay(board: PixiBoard, options: SelectionOverl
       .map((id) => board.nodes.get(id))
       .filter(Boolean) as Array<Readonly<BoardNode<JsonValue>>>;
     if (nodes.length < 2) {
+      if (groupElement) leaveGhost(groupElement, options.exitDuration);
       groupElement?.remove();
       groupElement = undefined;
       return;
@@ -88,6 +96,7 @@ export function attachSelectionOverlay(board: PixiBoard, options: SelectionOverl
     container: options.container,
     itemClassName: outlineClass,
     schedule: options.schedule,
+    exitDuration: options.exitDuration,
     // Selection outlines follow the selection, not the viewport: a selected
     // node scrolled just off screen must keep its outline, so this
     // deliberately opts out of visible-set culling.

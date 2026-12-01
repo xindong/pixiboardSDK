@@ -19,7 +19,13 @@ const GRADIENT_STEP = 6;
 const SELECTION_PADDING = 2;
 
 type PathSample = Point & { distance: number };
-type ConnectionEntry = { view: Graphics; points: PathSample[]; length: number; keys: string[] };
+type ConnectionEntry = { id: string; view: Graphics; points: PathSample[]; length: number; keys: string[] };
+/** Durations in milliseconds; 0 or omitted disables that direction. */
+export type ConnectionAnimation = { reveal?: number; retract?: number };
+type Progress = { start: number; mode: "in" | "out" };
+const easeOut = (t: number) => 1 - (1 - t) ** 3;
+const easeIn = (t: number) => t ** 3;
+const prefersReducedMotion = () => globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
 type ConnectionSegment = { id: string; a: Point; b: Point };
 
 /** One world-space layer: pan/zoom use the parent's matrix, never regenerate paths. */
@@ -34,6 +40,9 @@ export class ConnectionRenderLayer {
   private style: ConnectionStyle = { ...defaultConnectionStyle };
   private bounds?: WorldBounds;
   private destroyed = false;
+  private animation: ConnectionAnimation = {};
+  private readonly progress = new Map<string, Progress>();
+  private frame = 0;
 
   constructor(private invalidate: () => void, private detach: () => void) {
     this.container.zIndex = -1_000_000;
@@ -88,9 +97,18 @@ export class ConnectionRenderLayer {
     this.visibleIds = next;
   }
 
-  upsert(curve: ConnectionCurve): void {
+  /** Reveal new connections along their path, retract removed ones back to the source. */
+  setAnimation(animation: ConnectionAnimation = {}): void {
+    this.animation = { ...animation };
+  }
+
+  /** `animate` reveals the connection from source to target (see setAnimation). */
+  upsert(curve: ConnectionCurve, options: { animate?: boolean } = {}): void {
     if (this.destroyed) return;
-    this.disposeEntry(curve.id);
+    // Re-created while retracting: the retract is cancelled.
+    if (this.progress.get(curve.id)?.mode === "out") this.progress.delete(curve.id);
+    if (options.animate && this.canAnimate("reveal")) this.progress.set(curve.id, { start: performance.now(), mode: "in" });
+    this.disposeEntry(curve.id, false);
     const points = sampleCurve(curve);
     const view = new Graphics();
     const keys: string[] = [];
@@ -109,19 +127,60 @@ export class ConnectionRenderLayer {
       this.index.insert({ id: key, ...segmentBounds });
       if (bounds && intersects(segmentBounds, bounds)) visible = true;
     }
-    const entry = { view, points, length: points[points.length - 1]!.distance, keys };
+    const entry = { id: curve.id, view, points, length: points[points.length - 1]!.distance, keys };
     this.entries.set(curve.id, entry);
     this.container.addChild(view);
     view.visible = visible;
     if (visible) this.visibleIds.add(curve.id);
     this.draw(entry, curve.id === this.selected);
+    if (this.progress.has(curve.id)) this.schedule();
     this.invalidate();
   }
 
-  remove(id: string): void {
+  /** `animate` retracts the connection back to its source before removing it (see setAnimation). */
+  remove(id: string, options: { animate?: boolean } = {}): void {
     if (this.destroyed || !this.entries.has(id)) return;
+    if (options.animate && id !== PREVIEW_ID && this.canAnimate("retract")) {
+      this.progress.set(id, { start: performance.now(), mode: "out" });
+      this.schedule();
+      return;
+    }
     this.disposeEntry(id);
     this.invalidate();
+  }
+
+  private canAnimate(direction: "reveal" | "retract"): boolean {
+    return (this.animation[direction] ?? 0) > 0 && typeof requestAnimationFrame === "function" && !prefersReducedMotion();
+  }
+
+  private schedule(): void {
+    if (!this.frame && !this.destroyed) this.frame = requestAnimationFrame((now) => this.tick(now));
+  }
+
+  private tick(now: number): void {
+    this.frame = 0;
+    for (const [id, item] of [...this.progress]) {
+      const entry = this.entries.get(id);
+      const duration = item.mode === "in" ? this.animation.reveal ?? 0 : this.animation.retract ?? 0;
+      if (!entry || duration <= 0 || now - item.start >= duration) {
+        this.progress.delete(id);
+        if (item.mode === "out") this.disposeEntry(id);
+        else if (entry) this.draw(entry, id === this.selected);
+        continue;
+      }
+      this.draw(entry, id === this.selected);
+    }
+    this.invalidate();
+    if (this.progress.size) this.schedule();
+  }
+
+  /** Length drawn right now: the whole path unless it is revealing or retracting. */
+  private shownLength(entry: ConnectionEntry): number {
+    const item = this.progress.get(entry.id);
+    if (!item) return entry.length;
+    const duration = item.mode === "in" ? this.animation.reveal ?? 0 : this.animation.retract ?? 0;
+    const t = duration > 0 ? Math.min(1, Math.max(0, (performance.now() - item.start) / duration)) : 1;
+    return entry.length * (item.mode === "in" ? easeOut(t) : 1 - easeIn(t));
   }
 
   hitTest(point: Point, tolerance: number): string | undefined {
@@ -134,7 +193,7 @@ export class ConnectionRenderLayer {
     };
     for (const key of this.index.query(bounds)) {
       const segment = this.segments.get(key);
-      if (!segment || segment.id === PREVIEW_ID || !this.visibleIds.has(segment.id)) continue;
+      if (!segment || segment.id === PREVIEW_ID || !this.visibleIds.has(segment.id) || this.progress.get(segment.id)?.mode === "out") continue;
       const { a, b } = segment;
       const dx = b.x - a.x;
       const dy = b.y - a.y;
@@ -153,13 +212,16 @@ export class ConnectionRenderLayer {
   destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
+    if (this.frame) cancelAnimationFrame(this.frame);
+    this.progress.clear();
     for (const id of this.entries.keys()) this.disposeEntry(id);
     this.detach();
     this.container.destroy({ children: true });
     this.invalidate();
   }
 
-  private disposeEntry(id: string): void {
+  private disposeEntry(id: string, clearProgress = true): void {
+    if (clearProgress) this.progress.delete(id);
     const entry = this.entries.get(id);
     if (!entry) return;
     for (const key of entry.keys) {
@@ -180,7 +242,9 @@ export class ConnectionRenderLayer {
   }
 
   private draw(entry: ConnectionEntry, selected: boolean): void {
-    const { view, points, length } = entry;
+    const { view, length } = entry;
+    const shown = this.shownLength(entry);
+    const points = shown < length ? truncatePath(entry.points, shown) : entry.points;
     const style = this.style;
     view.clear();
     if (length === 0) return;
@@ -207,7 +271,7 @@ export class ConnectionRenderLayer {
         // Dots have fixed arc-length centers, independent of Bezier sampling density.
         const spacing = Math.max(8, style.width * 2);
         let cursor = 1;
-        for (let distance = 0; distance <= length; distance += spacing) {
+        for (let distance = 0; distance <= shown; distance += spacing) {
           while (cursor < points.length - 1 && points[cursor]!.distance < distance) cursor++;
           const point = pointAtDistance(points[cursor - 1]!, points[cursor]!, distance);
           view.circle(point.x, point.y, width / 2).fill({ color: color(distance), alpha: alpha(distance) });
@@ -293,4 +357,18 @@ export function normalizeConnectionStyle(value: ConnectionStyle): ConnectionStyl
     width: Math.min(32, Math.max(0.5, finite(value.width, 2))),
     lineType: ["solid", "dashed", "dotted"].includes(value.lineType) ? value.lineType : "solid",
   };
+}
+
+/** The part of a sampled path up to `distance`; sample distances are kept so colours still follow the full path. */
+function truncatePath(points: PathSample[], distance: number): PathSample[] {
+  const out: PathSample[] = [points[0]!];
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1]!;
+    const b = points[i]!;
+    if (b.distance <= distance) { out.push(b); continue; }
+    out.push({ ...pointAtDistance(a, b, Math.max(a.distance, distance)), distance: Math.max(a.distance, distance) });
+    break;
+  }
+  if (out.length < 2) out.push({ ...out[0]! });
+  return out;
 }

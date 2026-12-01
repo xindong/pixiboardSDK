@@ -29,6 +29,23 @@ connections.setStyle({ lineType: 'dashed', startOpacity: 0.5 })
 
 关闭渲染后数据仍可通过 `list/incoming/outgoing` 查询；`getNeighborIds` 返回空供宿主关闭隐式 Agent 关系上下文。
 
+连线是 core 的一等数据（[ADR 0017](../adr/0017-connections-first-class.md)）：不挂浏览器控制器也能用 `board.connections.create({ source, target })`、`list / get / incoming / outgoing / remove` 读写，端点校验、同向去重和撤销历史都在 core；`attachConnections` 的写入也走这里。
+
+动效全部可选，且在用户偏好「减少动态效果」时自动关闭：
+
+```ts
+await attachConnections(board, {
+  surface: canvasHost,
+  animation: { reveal: 520, retract: 280 }, // 载入后新建的连线沿路径画出，删除时回缩；载入文档不播
+  exitDuration: 160,                          // 连线圆点消失时留一个 data-state="leaving" 的副本
+})
+attachSelectionOverlay(board, { container, exitDuration: 200 })
+attachDomTransformer(board, { overlay, exitDuration: 160 })
+await board.viewport.animateTo({ scale: 1, offset: { x: 0, y: 0 } }, { duration: 480 }).finished
+```
+
+离场副本只用来做 CSS 动画，例如 `.pixiboard-selection-outline[data-state="leaving"] { animation: fade-out 200ms forwards; }`；`animateTo` 在别的操作移动视角（用户拖动、缩放）时立刻让位，结果为 `"interrupted"`。
+
 ## 节点 Agent
 
 ```ts

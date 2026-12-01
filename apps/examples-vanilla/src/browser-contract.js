@@ -5,7 +5,9 @@ import {
   NativeObjectUrlPort,
   NativeOpfsPort,
   attachConnections,
+  attachDomTransformer,
   attachOverlayLayer,
+  attachSelectionOverlay,
   createPixiBoard,
   runBrowserAdapterContract,
 } from "pixiboardjs/browser";
@@ -566,6 +568,80 @@ async function runConnectionDropContract() {
   };
 }
 
+// Agent-first SDK surface (ADR 0017 / 0018): connections live in core, removed
+// overlays can leave an exit copy for CSS, and the viewport animates and yields.
+async function runAgentFirstBrowserContract() {
+  const host = document.createElement("div");
+  host.style.cssText = "position:fixed;left:0;top:0;width:640px;height:400px;";
+  const overlay = document.createElement("div");
+  overlay.style.cssText = "position:absolute;inset:0;pointer-events:none;";
+  host.append(overlay);
+  document.body.append(host);
+  const board = await createPixiBoard({ container: host });
+  await board.ready;
+  board.viewport.set({ scale: 1, offset: { x: 0, y: 0 } });
+  await board.nodeTypes.register({
+    type: "agent.card", version: 1, defaults: {}, validate: () => ({}),
+    getBounds: (node) => ({ minX: node.x, minY: node.y, maxX: node.x + node.width, maxY: node.y + node.height }),
+  });
+  const a = await board.nodes.create({ type: "agent.card", x: 40, y: 40, width: 100, height: 60, props: {} });
+  const b = await board.nodes.create({ type: "agent.card", x: 400, y: 40, width: 100, height: 60, props: {} });
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const frame = () => new Promise((resolve) => requestAnimationFrame(() => resolve()));
+  const leaving = (selector) => document.querySelectorAll(`${selector}[data-state="leaving"]`).length;
+
+  const connections = await attachConnections(board, { surface: host, overlay: host, enabled: true, persistSettings: false, animation: { reveal: 200, retract: 200 }, exitDuration: 200 });
+  const selection = attachSelectionOverlay(board, { container: overlay, exitDuration: 200 });
+  const transformer = attachDomTransformer(board, { overlay, surface: host, exitDuration: 200 });
+
+  // Connections: created through core, visible to the browser controller.
+  const edge = board.connections.create({ source: a.id, target: b.id });
+  await frame(); await frame();
+  const linked = { core: board.connections.list().length, controller: connections.list().length, edgeId: edge.id };
+
+  // Exit copies for the outline and handles when the selection clears.
+  board.selection.set([a.id]);
+  await frame(); await frame();
+  const selected = { outlines: document.querySelectorAll(".pixiboard-selection-outline").length, handles: [...document.querySelectorAll(".pixiboard-handle")].filter((el) => el.style.display !== "none").length };
+  board.selection.set([]);
+  await frame(); await frame();
+  const justDeselected = { outlines: leaving(".pixiboard-selection-outline"), handles: leaving(".pixiboard-handle") };
+  await sleep(260);
+  const afterExit = { outlines: leaving(".pixiboard-selection-outline"), handles: leaving(".pixiboard-handle") };
+
+  // Connection port exit copy.
+  const surface = host.querySelector("canvas") ?? host;
+  const move = (x, y) => surface.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: x, clientY: y, pointerId: 1, pointerType: "mouse" }));
+  move(90, 70); await frame(); await frame();
+  const portShown = document.querySelector(".pixiboard-connection-port:not([data-state])")?.style.display === "block";
+  move(300, 300); await frame(); await frame();
+  const portLeaving = leaving(".pixiboard-connection-port");
+
+  // Deleting a node retracts and removes its connection without errors.
+  await board.nodes.remove(b.id);
+  await sleep(260);
+  const afterRemove = { core: board.connections.list().length, controller: connections.list().length };
+
+  // Viewport animation: intermediate frames, exact landing, yields to other moves.
+  const target = { scale: 2, offset: { x: 50, y: 30 } };
+  const animation = board.viewport.animateTo(target, { duration: 200 });
+  await frame(); await frame(); await frame();
+  const midScale = board.viewport.get().scale;
+  const completed = await animation.finished;
+  const landed = board.viewport.get();
+  const second = board.viewport.animateTo({ scale: 0.5, offset: { x: 0, y: 0 } }, { duration: 400 });
+  await frame(); await frame();
+  board.viewport.panBy(40, 0);
+  const interrupted = await second.finished;
+
+  transformer.destroy?.();
+  selection.destroy();
+  connections.destroy();
+  await board.destroy();
+  host.remove();
+  return { linked, selected, justDeselected, afterExit, portShown, portLeaving, afterRemove, midScale, completed, landed, interrupted };
+}
+
 export const browserContracts = {
   seedReloadContract,
   readReloadContract,
@@ -576,4 +652,5 @@ export const browserContracts = {
   runRendererAcceptanceContract,
   runOverlayLayerContract,
   runConnectionDropContract,
+  runAgentFirstBrowserContract,
 };

@@ -198,3 +198,21 @@ test("connection drags released on empty canvas reach onDropOnEmpty without crea
   expect(result.afterClick).toBe(1);
   expect(result.afterOutside).toBe(1);
 });
+
+test("connections live in core, overlays leave exit copies, and the viewport animates and yields", async ({ page }) => {
+  const result = await page.evaluate(() => window.pixiBoardBrowserContracts.runAgentFirstBrowserContract());
+  expect(result.linked).toMatchObject({ core: 1, controller: 1 });
+  expect(result.selected.outlines).toBeGreaterThan(0);
+  expect(result.selected.handles).toBeGreaterThan(0);
+  expect(result.justDeselected.outlines).toBeGreaterThan(0);
+  expect(result.justDeselected.handles).toBeGreaterThan(0);
+  expect(result.afterExit).toEqual({ outlines: 0, handles: 0 });
+  expect(result.portShown).toBe(true);
+  expect(result.portLeaving).toBe(1);
+  expect(result.afterRemove).toEqual({ core: 0, controller: 0 });
+  expect(result.midScale).toBeGreaterThan(1);
+  expect(result.midScale).toBeLessThan(2);
+  expect(result.completed).toBe("completed");
+  expect(result.landed).toEqual({ scale: 2, offset: { x: 50, y: 30 } });
+  expect(result.interrupted).toBe("interrupted");
+});

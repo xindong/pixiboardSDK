@@ -3,6 +3,7 @@ import {
   readIntrinsicSize,
   resolveTextureAssetRef,
   rotatedRectBounds,
+  TEXT_DEFAULTS,
   type AssetRef,
   type BoardNode,
   type ContentFit,
@@ -164,6 +165,9 @@ function textStyle(node: Readonly<BoardNode<JsonValue>>, width: number): Record<
   const resolved = style && typeof style === "object" && !Array.isArray(style)
     ? { ...(style as Record<string, unknown>) }
     : {};
+  // One source of truth with estimateTextSize (ADR 0018). Same value as Pixi's
+  // own default, so existing boards render unchanged.
+  if (resolved.fontSize === undefined) resolved.fontSize = TEXT_DEFAULTS.fontSize;
   // Text nodes use their document width as a wrapping box, never as a scale
   // target. Assigning width/height directly to Pixi.Text changes its scale and
   // stretches glyphs whenever the node rectangle is not its natural size.

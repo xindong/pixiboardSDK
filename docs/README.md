@@ -40,6 +40,8 @@
 - [adr/0014-preview-renderer-registry.md](adr/0014-preview-renderer-registry.md)
 - [adr/0015-main-package-depends-on-public-core.md](adr/0015-main-package-depends-on-public-core.md)
 - [adr/0016-single-public-package-subpaths.md](adr/0016-single-public-package-subpaths.md)
+- [adr/0017-connections-first-class.md](adr/0017-connections-first-class.md)
+- [adr/0018-agent-write-placement-and-results.md](adr/0018-agent-write-placement-and-results.md)
 
 ## 完成定义
 

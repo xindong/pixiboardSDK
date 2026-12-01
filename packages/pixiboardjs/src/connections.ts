@@ -2,14 +2,17 @@ import {
   GridSpatialIndex,
   defaultConnectionStyle,
   normalizeConnectionStyle,
+  type ConnectionAnimation,
   type ConnectionCurve,
   type ConnectionStyle,
 } from "@pixi-board/renderer-pixi";
-import { rotatedRectBounds } from "@pixi-board/core";
+import { readConnections, rotatedRectBounds, type BoardConnection } from "@pixi-board/core";
+import { leaveGhost } from "./overlay-exit";
 import type { BoardDocument, BoardNode, JsonValue, PixiBoard, Point } from "./types";
 
 export type { ConnectionCurve, ConnectionStyle } from "@pixi-board/core";
-export type BoardConnection = { id: string; source: string; target: string };
+export type { ConnectionAnimation } from "@pixi-board/renderer-pixi";
+export type { BoardConnection } from "@pixi-board/core";
 /** A connection drag released over empty canvas (no node under the pointer). */
 export type ConnectionDropInfo = {
   /** Node the drag started from. */
@@ -37,6 +40,13 @@ export type ConnectionsOptions = {
    * does releasing over a node that cannot be connected, outside the surface, or over host UI.
    */
   onDropOnEmpty?: (info: ConnectionDropInfo) => void;
+  /**
+   * Reveal connections created after the board loaded and retract removed ones,
+   * in milliseconds. Loading a document never animates. Off by default.
+   */
+  animation?: ConnectionAnimation;
+  /** Exit transition for the connection port, see overlay exitDuration. */
+  exitDuration?: number;
 };
 
 type ConnectionSettings = { enabled?: boolean; style?: Partial<ConnectionStyle> };
@@ -51,6 +61,7 @@ const DROP_MIN_DISTANCE = 6;
 /** Native Pixi connections, with one reusable DOM source port. */
 export async function attachConnections(board: PixiBoard, options: ConnectionsOptions) {
   const layer = await board.createConnectionLayer();
+  layer.setAnimation?.(options.animation);
   const surface = options.surface;
   const overlay = options.overlay ?? surface;
   const persistSettings = options.persistSettings !== false;
@@ -122,7 +133,9 @@ export async function attachConnections(board: PixiBoard, options: ConnectionsOp
   };
   const projectPort = () => {
     const node = hover ? nodes.get(hover) : undefined;
-    port.style.display = canInteract() && canConnect(node) && !drag ? "block" : "none";
+    const display = canInteract() && canConnect(node) && !drag ? "block" : "none";
+    if (display === "none" && port.style.display === "block") leaveGhost(port, options.exitDuration, overlay);
+    port.style.display = display;
     if (!node) return;
     const point = portPosition(node);
     const rect = overlay.getBoundingClientRect();
@@ -135,8 +148,10 @@ export async function attachConnections(board: PixiBoard, options: ConnectionsOp
     if (drag && (!canInteract() || !canConnect(nodes.get(drag.source)))) drag = undefined;
     for (const id of dirty) {
       const edge = edges.get(id);
-      const value = edge && curve(edge);
-      if (value) layer.upsert(value);
+      // Deleted edges were already handed to the layer by synchronize (which may retract them).
+      if (!edge) continue;
+      const value = curve(edge);
+      if (value) layer.upsert(value, { animate: reveal.delete(id) });
       else layer.remove(id);
     }
     dirty.clear();
@@ -169,24 +184,16 @@ export async function attachConnections(board: PixiBoard, options: ConnectionsOp
       if (node.visible !== false) nodeIndex.insert({ id: node.id, ...rotatedRectBounds(node) });
     }
   };
-  const readEdges = (): Map<string, BoardConnection> => {
-    const result = new Map<string, BoardConnection>();
-    const values = board.document.getMetadata()?.connections;
-    for (const value of Array.isArray(values) ? values : []) {
-      if (!value || typeof value !== "object" || Array.isArray(value)) continue;
-      const { id, source, target } = value;
-      if (typeof id === "string" && typeof source === "string" && typeof target === "string") {
-        result.set(id, { id, source, target });
-      }
-    }
-    return result;
-  };
+  const readEdges = (): Map<string, BoardConnection> =>
+    new Map(readConnections(board.document.getMetadata()).map(edge => [edge.id, edge]));
   const addToIndex = (index: Map<string, Set<string>>, nodeId: string, edgeId: string) => {
     let ids = index.get(nodeId);
     if (!ids) index.set(nodeId, ids = new Set());
     ids.add(edgeId);
   };
-  const synchronize = () => {
+  /** Edges created after load, waiting for their first draw to be revealed. */
+  const reveal = new Set<string>();
+  const synchronize = (animate = false) => {
     const settings = persistSettings
       ? board.document.getMetadata()?.connectionSettings as ConnectionSettings | undefined
       : undefined;
@@ -206,7 +213,8 @@ export async function attachConnections(board: PixiBoard, options: ConnectionsOp
     indexedRevision = board.document.getRevision();
     for (const id of edges.keys()) {
       if (next.has(id)) continue;
-      layer.remove(id);
+      reveal.delete(id);
+      layer.remove(id, { animate });
       if (selected === id) selected = undefined;
     }
     adjacent.clear();
@@ -215,6 +223,7 @@ export async function attachConnections(board: PixiBoard, options: ConnectionsOp
     for (const [id, edge] of next) {
       const previous = edges.get(id);
       if (!previous || previous.source !== edge.source || previous.target !== edge.target) dirty.add(id);
+      if (animate && !previous) reveal.add(id);
       addToIndex(adjacent, edge.source, id);
       addToIndex(adjacent, edge.target, id);
       addToIndex(outgoingIndex, edge.source, id);
@@ -225,26 +234,23 @@ export async function attachConnections(board: PixiBoard, options: ConnectionsOp
     if (!enabled) cancelInteraction();
     schedule();
   };
-  const write = (values: BoardConnection[]) => {
-    board.document.patchMetadata({ connections: values as unknown as JsonValue });
+  const afterWrite = () => {
     // Transactions settle synchronously; read only after their caller has either
     // committed or rolled back. Never publish a draft into the live render cache.
-    queueMicrotask(() => { if (!destroyed) synchronize(); });
+    queueMicrotask(() => { if (!destroyed) synchronize(true); });
   };
   const create = (source: string, target: string): BoardConnection | undefined => {
     if (destroyed || source === target || !canConnect(board.nodes.get(source)) || !canConnect(board.nodes.get(target))) return;
-    const current = readEdges();
-    for (const edge of current.values()) {
-      if (edge.source === source && edge.target === target) return { ...edge };
-    }
-    const edge = { id: crypto.randomUUID(), source, target };
-    write([...current.values(), edge]);
-    return { ...edge };
+    // Endpoint checks, de-duplication and history live in core (ADR 0017).
+    const edge = board.connections.create({ source, target });
+    afterWrite();
+    return edge;
   };
   const remove = (id: string) => {
     if (destroyed) return;
-    const current = readEdges();
-    if (current.delete(id)) write([...current.values()]);
+    if (!board.connections.get(id)) return;
+    board.connections.remove(id);
+    afterWrite();
   };
   const indexedEdges = (index: Map<string, Set<string>>, nodeId: string): BoardConnection[] => {
     if (board.document.getRevision() !== indexedRevision) {
@@ -441,7 +447,7 @@ export async function attachConnections(board: PixiBoard, options: ConnectionsOp
       else nodeIndex.update({ id: node.id, ...rotatedRectBounds(node) });
       for (const id of adjacent.get(node.id) ?? []) dirty.add(id);
     }
-    if (event.changeSet.metadataChanged) synchronize();
+    if (event.changeSet.metadataChanged) synchronize(true);
     else if (indexedRevision === event.changeSet.revision - 1 && board.document.getRevision() === event.changeSet.revision) {
       indexedRevision = event.changeSet.revision;
     }
@@ -502,20 +508,16 @@ export async function attachConnections(board: PixiBoard, options: ConnectionsOp
     /** Call inside the node-paste transaction to undo nodes and edges together. */
     pasteWithin(connections: readonly BoardConnection[], idMap: ReadonlyMap<string, string>): void {
       if (destroyed) return;
-      const current = readEdges();
-      const pairs = new Set([...current.values()].map(edge => JSON.stringify([edge.source, edge.target])));
-      const pasted: BoardConnection[] = [];
+      let pasted = false;
       for (const connection of connections) {
         const source = idMap.get(connection.source);
         const target = idMap.get(connection.target);
         if (source === undefined || target === undefined || source === target) continue;
         if (!board.nodes.get(source) || !board.nodes.get(target)) continue;
-        const pair = JSON.stringify([source, target]);
-        if (pairs.has(pair)) continue;
-        pairs.add(pair);
-        pasted.push({ id: crypto.randomUUID(), source, target });
+        board.connections.create({ source, target }); // core skips same-direction duplicates
+        pasted = true;
       }
-      if (pasted.length) write([...current.values(), ...pasted]);
+      if (pasted) afterWrite();
     },
     /** Stored relationships remain queryable even when rendering is disabled. */
     incoming: (nodeId: string) => indexedEdges(incomingIndex, nodeId),

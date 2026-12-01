@@ -4,6 +4,15 @@
 
 ```ts
 
+// @public
+export function arrangeGroup(items: readonly LayoutItem[], edges: readonly LayoutEdge[], options?: {
+    stack?: boolean;
+    spacing?: Partial<LayoutSpacing>;
+}): Map<string, {
+    x: number;
+    y: number;
+}>;
+
 // @public (undocumented)
 export function assertWorldBounds(bounds: WorldBounds, label?: string): void;
 
@@ -62,11 +71,41 @@ export type BoardChangeSet = {
     timestamp: number;
 };
 
+// @public
+export type BoardConnection = {
+    id: string;
+    source: string;
+    target: string;
+};
+
+// @public (undocumented)
+export type BoardConnectionCreateInput = {
+    source: string;
+    target: string;
+    id?: string;
+};
+
+// @public
+export class BoardConnectionsController {
+    constructor(core: BoardCore, createId: () => string);
+    create(input: BoardConnectionCreateInput): BoardConnection;
+    // (undocumented)
+    get(id: string): BoardConnection | undefined;
+    // (undocumented)
+    incoming(nodeId: string): BoardConnection[];
+    list(): BoardConnection[];
+    // (undocumented)
+    outgoing(nodeId: string): BoardConnection[];
+    // (undocumented)
+    remove(id: string): BoardConnection;
+}
+
 // @public (undocumented)
 export class BoardCore {
     constructor(options?: BoardCoreOptions);
     // (undocumented)
     readonly assets: BoardAssetsController;
+    readonly connections: BoardConnectionsController;
     // (undocumented)
     readonly document: BoardDocumentController;
     // (undocumented)
@@ -225,6 +264,11 @@ export class BoardViewportController {
 // @public (undocumented)
 export type ChangeOrigin = "api" | "ui" | "plugin" | "agent" | "history" | "load" | (string & {});
 
+// @public
+export function connectedComponents<T extends {
+    id: string;
+}>(items: readonly T[], edges: readonly LayoutEdge[]): T[][];
+
 // @public (undocumented)
 export type ConnectionCurve = {
     id: string;
@@ -235,6 +279,14 @@ export type ConnectionCurve = {
 };
 
 // @public (undocumented)
+export class ConnectionNotFoundError extends PixiBoardCoreError {
+    constructor(connectionId: string);
+}
+
+// @public
+export const CONNECTIONS_METADATA_KEY = "connections";
+
+// @public (undocumented)
 export type ConnectionStyle = {
     startColor: string;
     endColor: string;
@@ -243,6 +295,10 @@ export type ConnectionStyle = {
     width: number;
     lineType: "solid" | "dashed" | "dotted";
 };
+
+// @public (undocumented)
+export class ConnectionValidationError extends PixiBoardCoreError {
+}
 
 // @public
 export type ContentFit = "contain" | "cover" | "stretch";
@@ -260,6 +316,9 @@ export function createMediaMetadata(input: MediaMetadata_2): MediaMetadata_2;
 export function createPreviewSpec(node: PreviewNode, options?: PreviewSpecOptions): PreviewSpec;
 
 // @public (undocumented)
+export const DEFAULT_LAYOUT_SPACING: Readonly<LayoutSpacing>;
+
+// @public (undocumented)
 export type DocumentLoadOptions = {
     replaceHistory?: boolean;
 };
@@ -272,6 +331,9 @@ export class DocumentValidationError extends PixiBoardCoreError {
     // (undocumented)
     readonly cause?: unknown;
 }
+
+// @public
+export function estimateTextSize(text: string, options?: TextSizeOptions): LayoutSize;
 
 // @public (undocumented)
 export type FitBoundsOptions = {
@@ -301,6 +363,58 @@ export type JsonPrimitive = null | boolean | number | string;
 // @public (undocumented)
 export type JsonValue = JsonPrimitive | JsonValue[] | {
     [key: string]: JsonValue;
+};
+
+// @public (undocumented)
+export type LayeredBlock = {
+    ids: string[];
+    offsets: Map<string, {
+        x: number;
+        y: number;
+    }>;
+    width: number;
+    height: number;
+};
+
+// @public (undocumented)
+export type LayoutEdge = {
+    source: string;
+    target: string;
+};
+
+// @public (undocumented)
+export type LayoutItem = LayoutSize & {
+    id: string;
+};
+
+// @public
+export function layoutLayered(items: readonly (LayoutItem & {
+    order?: number;
+})[], edges: readonly LayoutEdge[], spacing?: Partial<LayoutSpacing>): LayeredBlock;
+
+// @public
+export type LayoutRect = {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+};
+
+// @public (undocumented)
+export type LayoutSide = "right" | "left" | "below" | "above";
+
+// @public (undocumented)
+export type LayoutSize = {
+    width: number;
+    height: number;
+};
+
+// @public (undocumented)
+export type LayoutSpacing = {
+    gap: number;
+    rowGap: number;
+    columnGap: number;
+    groupGap: number;
 };
 
 // @public (undocumented)
@@ -381,11 +495,18 @@ export type NodeTypeDefinition<Props extends JsonValue = JsonValue> = {
     validate(value: unknown): Props;
     getBounds(node: BoardNode<Props>): WorldBounds;
     resize?: ResizePolicy<Props>;
+    autoSize?(props: Props, input: {
+        width?: number;
+    }): {
+        width: number;
+        height: number;
+    } | undefined;
 };
 
 // @public (undocumented)
 export class NodeTypeNotRegisteredError extends PixiBoardCoreError {
-    constructor(type: string);
+    constructor(type: string, available?: readonly string[]);
+    readonly available?: readonly string[];
 }
 
 // @public (undocumented)
@@ -436,6 +557,18 @@ export class NodeValidationError extends PixiBoardCoreError {
 export class PixiBoardCoreError extends Error {
     constructor(message: string);
 }
+
+// @public
+export function placeGroup(size: LayoutSize, anchor: LayoutRect | undefined, existing: readonly LayoutRect[], spacing?: Partial<LayoutSpacing>): {
+    x: number;
+    y: number;
+};
+
+// @public
+export function placeNear(size: LayoutSize, anchor: LayoutRect, side: LayoutSide, obstacles: readonly LayoutRect[], options?: {
+    gap?: number;
+    spacing?: Partial<LayoutSpacing>;
+}): LayoutRect;
 
 // @public (undocumented)
 export type Point = {
@@ -552,7 +685,16 @@ export type PreviewStatus = "pending" | "queued" | "running" | "ready" | "error"
 export function previewStatusLabel(node: Pick<PreviewNode, "type" | "name" | "props">, typeLabel: string): string;
 
 // @public
+export function readConnections(metadata: Record<string, unknown> | undefined): BoardConnection[];
+
+// @public
 export function readIntrinsicSize(value: unknown, fallback?: Partial<Size>): Size | undefined;
+
+// @public (undocumented)
+export function rectsBounds(rects: readonly LayoutRect[]): LayoutRect | undefined;
+
+// @public (undocumented)
+export function rectsOverlap(a: LayoutRect, b: LayoutRect, padding?: number): boolean;
 
 // @public (undocumented)
 export type RegisterNodeTypeOptions = {
@@ -658,6 +800,22 @@ export class SelectionController {
 export type Size = {
     width: number;
     height: number;
+};
+
+// @public
+export const TEXT_DEFAULTS: {
+    readonly fontSize: 26;
+    readonly lineHeight: 1.3;
+    readonly maxWidth: 480;
+    readonly minWidth: 48;
+};
+
+// @public (undocumented)
+export type TextSizeOptions = {
+    fontSize?: number;
+    lineHeight?: number;
+    width?: number;
+    maxWidth?: number;
 };
 
 // @public

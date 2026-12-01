@@ -59,7 +59,7 @@ export class NodeTypeRegistry {
 
   require<Props extends JsonValue = JsonValue>(type: string): NodeTypeDefinition<Props> {
     const definition = this.get<Props>(type);
-    if (!definition) throw new NodeTypeNotRegisteredError(type);
+    if (!definition) throw new NodeTypeNotRegisteredError(type, [...this.definitions.keys()]);
     return definition;
   }
 

@@ -226,7 +226,8 @@ describe("packaged Plugin API v3 host", () => {
       ],
     } as const;
     const uiResult = await ui.capabilities.nodes.create(input, { origin: "ui", label: "Create nodes" });
-    const agentTools = createPixiBoardAgentTools(agent.capabilities);
+    // Auto-placement (ADR 0018) would move the unpositioned node; this compares transactions, not placement.
+    const agentTools = createPixiBoardAgentTools(agent.capabilities, { autoPlace: false });
     const agentResult = await agentTools.call("canvas.write", { type: "create", nodes: input.nodes });
     const process = processFixture();
     const pluginHost = new PackagedPluginHost({ capabilities: plugin.capabilities, events: plugin.events, processes: process.processes, grantedPermissions: taskCardPermissions });
@@ -241,7 +242,8 @@ describe("packaged Plugin API v3 host", () => {
     expect(normalizeChangeSet(agentChanges[0])).toEqual(normalizeChangeSet(uiChanges[0]));
     expect(normalizeChangeSet(pluginChanges[0])).toEqual(normalizeChangeSet(uiChanges[0]));
     expect(uiResult.changeSet).toBe(uiChanges[0]);
-    expect(agentResult.ok && agentResult.data.changeSet).toBe(agentChanges[0]);
+    // Agent results are compact (ADR 0018): no changeSet; the change event above is the source of truth.
+    expect(agentResult.ok && (agentResult.data as Record<string, unknown>).changeSet).toBeUndefined();
     expect(pluginResult.changeSet).toBe(pluginChanges[0]);
     expect(uiChanges[0].origin).toBe("ui");
     expect(agentChanges[0].origin).toBe("agent:canvas");
