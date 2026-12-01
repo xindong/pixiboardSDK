@@ -11,7 +11,7 @@ export type DomTransformerOptions = {
   /**
    * Leave a copy of a removed element in place for this many milliseconds,
    * marked `data-state="leaving"`, so the host can animate it out in CSS.
-   * Off by default; skipped when the user prefers reduced motion.
+   * Off by default; skipped while motion is reduced (`board.motion`, ADR 0020).
    */
   exitDuration?: number;
   /**
@@ -164,9 +164,10 @@ export function attachDomTransformer(board: PixiBoard, options: DomTransformerOp
       // stays correct if the viewport pans mid-gesture.
       const from = board.viewport.toWorld(startScreen);
       const to = board.viewport.toWorld(screen);
+      // ⌘/Ctrl already toggles the aspect ratio, so Alt bypasses snapping (ADR 0019).
       session.update(
         { x: to.x - from.x, y: to.y - from.y },
-        { preserveAspectRatio: !(allowFreeResize || hasAspectModifier(event)) },
+        { preserveAspectRatio: !(allowFreeResize || hasAspectModifier(event)), snap: !event.altKey },
       );
       refresh();
     };
@@ -202,7 +203,7 @@ export function attachDomTransformer(board: PixiBoard, options: DomTransformerOp
     const showing = new Set(placements.map((placement) => placement.handle));
     for (const [handle, element] of elements) {
       // Handles that go away for good (deselect) can leave an exit copy behind.
-      if (!showing.has(handle)) leaveGhost(element, options.exitDuration);
+      if (!showing.has(handle)) leaveGhost(element, options.exitDuration, board.motion.reduced());
       element.style.display = "none";
     }
     if (placements.length === 0) return;

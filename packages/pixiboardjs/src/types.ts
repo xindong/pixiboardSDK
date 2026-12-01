@@ -21,6 +21,7 @@ import type {
   NodeResizeRequest,
   Point,
   ResizeHandle,
+  SnapGuide,
   TransactionOptions,
   ViewportSnapshot,
   WorldBounds,
@@ -84,6 +85,8 @@ export type ConnectionLayer = {
   hitTest(point: Point, tolerance: number): string | undefined;
   /** Reveal / retract durations in milliseconds. Optional for custom renderers. */
   setAnimation?(animation?: { reveal?: number; retract?: number }): void;
+  /** Decides whether animations are skipped; `attachConnections` passes `board.motion.reduced` (ADR 0020). */
+  setReducedMotion?(reduced: () => boolean): void;
   destroy(): void;
 };
 
@@ -229,6 +232,10 @@ export type PixiBoardOptions = {
   interactions?: { pointer?: boolean; keyboard?: boolean; clipboard?: boolean };
   /** Floor sizes a resize gesture may shrink a node to, in world units. */
   transform?: { minWidth?: number; minHeight?: number; handles?: readonly ResizeHandle[] };
+  /** Snapping for move and resize gestures; off by default (`mode: "none"`, `threshold: 6`), hosts opt in (ADR 0019). */
+  snapping?: SnappingOptions;
+  /** Animation preference for every SDK animation; defaults to `"system"` (ADR 0020). */
+  motion?: MotionPreference;
   ports?: BoardRuntimePorts;
   /**
    * Viewport virtualization. On by default: the renderer only keeps views for
@@ -291,13 +298,55 @@ export type TransformSession = {
    * Applies the total pointer movement since `begin()`, in world units.
    * Deltas are absolute rather than incremental so a gesture stays exact
    * under fractional zoom and dropped frames.
+   *
+   * With `board.snapping` enabled the dragged edges snap (ADR 0019); pass
+   * `snap: false` to bypass it for this frame. A rotated single node and a
+   * cross-axis aspect-ratio resize of a mid-edge handle never snap.
    */
-  update(deltaWorld: Point, options?: { preserveAspectRatio?: boolean }): void;
+  update(deltaWorld: Point, options?: { preserveAspectRatio?: boolean; snap?: boolean }): void;
   /** Ends the gesture. Further `update()` calls are ignored. */
   commit(): void;
   /** Ends the gesture and restores the geometry captured at `begin()`. */
   cancel(): void;
 };
+
+/**
+ * A node-move gesture (ADR 0019). `update()` takes the total pointer movement
+ * since `beginMove()` in world units, applies `board.snapping` to the moving
+ * nodes' combined bounds and commits one coalesced transaction, so the whole
+ * gesture undoes as a single step. Each frame snaps from the unsnapped
+ * position, so dragging past a guide releases it naturally.
+ */
+export type MoveSession = {
+  readonly nodeIds: readonly string[];
+  /** Returns the delta actually applied (after snapping) and the guides shown. */
+  update(deltaWorld: Point, options?: { snap?: boolean }): { delta: Point; guides: SnapGuide[] };
+  /** Ends the gesture. Further `update()` calls are ignored. */
+  commit(): void;
+  /** Ends the gesture and moves the nodes back to where it started (still one undo step). */
+  cancel(): void;
+};
+
+/**
+ * Snapping for move and resize gestures (ADR 0019).
+ * - `mode`: `"bounds"` aligns edges and centre lines with nearby nodes,
+ *   `"grid"` rounds to the grid, `"none"` turns snapping off.
+ * - `threshold`: snap distance in screen pixels (converted per gesture frame).
+ * - `gridSize`: world spacing, fixed or per zoom scale; defaults to
+ *   `gridSizeAt(scale)`, the same levels `attachGrid` draws.
+ */
+export type SnapMode = "bounds" | "grid" | "none";
+export type SnappingOptions = {
+  mode?: SnapMode;
+  threshold?: number;
+  gridSize?: number | ((scale: number) => number);
+};
+export type SnappingState = Required<SnappingOptions>;
+export type SnapGuidesEvent = { guides: SnapGuide[] };
+
+/** Animation preference (ADR 0020): follow the OS setting, always animate, or always reduce. */
+export type MotionPreference = "system" | "full" | "reduce";
+export type MotionChangeEvent = { preference: MotionPreference; reduced: boolean };
 
 export type NodeTypeRegistrationDisposer = () => Promise<void>;
 
@@ -311,6 +360,10 @@ export type PublicBoardEventMap = {
   "assets:change": BoardChangeEvent;
   "capability:change": { capability: string; available: boolean };
   "render:complete": RenderCompleteEvent;
+  /** Snap guides of the live gesture, in world units; an empty list when it ends (ADR 0019). */
+  "snap:guides": SnapGuidesEvent;
+  /** Whether motion is reduced changed — by `board.motion.set()` or the OS setting under `"system"` (ADR 0020). */
+  "motion:change": MotionChangeEvent;
 };
 
 export type NodeHandleEventMap = {
@@ -365,7 +418,26 @@ export interface PixiBoard {
     handles(): ReadonlyArray<TransformHandlePlacement>;
     bounds(): TransformBounds | undefined;
     begin(handle: ResizeHandle): TransformSession | undefined;
+    /**
+     * Starts a move gesture for `nodeIds` (default: the selection), skipping
+     * locked nodes. Returns undefined when nothing can move. Starting any
+     * gesture commits the one still live.
+     */
+    beginMove(nodeIds?: Iterable<string>): MoveSession | undefined;
     active(): boolean;
+  };
+  /** Snapping for move and resize gestures (ADR 0019). */
+  readonly snapping: {
+    get(): SnappingState;
+    configure(options: SnappingOptions): void;
+  };
+  /** Animation preference shared by every SDK animation (ADR 0020). */
+  readonly motion: {
+    get(): MotionPreference;
+    set(preference: MotionPreference): void;
+    /** True when animations should be skipped right now. */
+    reduced(): boolean;
+    onChange(listener: (event: MotionChangeEvent) => void): () => void;
   };
   readonly nodeTypes: {
     register<Props extends JsonValue, State = unknown>(
@@ -393,7 +465,7 @@ export interface PixiBoard {
     /**
      * Animates to `target`. Stops (resolving "interrupted") when anything else
      * moves the viewport, e.g. the user panning; a newer call cancels the
-     * previous one. Jumps immediately when the user prefers reduced motion.
+     * previous one. Jumps immediately when motion is reduced (`board.motion`).
      */
     animateTo(target: ViewportSnapshot, options?: ViewportAnimationOptions): ViewportAnimation;
     toWorld(point: Point): Point;

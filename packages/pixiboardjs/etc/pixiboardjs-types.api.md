@@ -233,6 +233,7 @@ export type ConnectionLayer = {
         reveal?: number;
         retract?: number;
     }): void;
+    setReducedMotion?(reduced: () => boolean): void;
     destroy(): void;
 };
 
@@ -392,6 +393,28 @@ type MediaMetadata_2 = {
 };
 export { MediaMetadata_2 as MediaMetadata }
 
+// @public (undocumented)
+export type MotionChangeEvent = {
+    preference: MotionPreference;
+    reduced: boolean;
+};
+
+// @public
+export type MotionPreference = "system" | "full" | "reduce";
+
+// @public
+export type MoveSession = {
+    readonly nodeIds: readonly string[];
+    update(deltaWorld: Point, options?: {
+        snap?: boolean;
+    }): {
+        delta: Point;
+        guides: SnapGuide[];
+    };
+    commit(): void;
+    cancel(): void;
+};
+
 // @public
 export type NodeGeometry = {
     x: number;
@@ -529,6 +552,12 @@ export interface PixiBoard {
         redo(): BoardChangeEvent["changeSet"] | undefined;
         clear(): void;
     };
+    readonly motion: {
+        get(): MotionPreference;
+        set(preference: MotionPreference): void;
+        reduced(): boolean;
+        onChange(listener: (event: MotionChangeEvent) => void): () => void;
+    };
     // (undocumented)
     node<Props extends JsonValue = JsonValue>(nodeId: string): NodeHandle<Props>;
     // (undocumented)
@@ -562,6 +591,10 @@ export interface PixiBoard {
     };
     // (undocumented)
     readonly signal: AbortSignal;
+    readonly snapping: {
+        get(): SnappingState;
+        configure(options: SnappingOptions): void;
+    };
     // (undocumented)
     readonly state: BoardLifecycleState;
     // (undocumented)
@@ -570,6 +603,7 @@ export interface PixiBoard {
         handles(): ReadonlyArray<TransformHandlePlacement>;
         bounds(): TransformBounds | undefined;
         begin(handle: ResizeHandle): TransformSession | undefined;
+        beginMove(nodeIds?: Iterable<string>): MoveSession | undefined;
         active(): boolean;
     };
     // (undocumented)
@@ -603,6 +637,8 @@ export type PixiBoardOptions = {
         minHeight?: number;
         handles?: readonly ResizeHandle[];
     };
+    snapping?: SnappingOptions;
+    motion?: MotionPreference;
     ports?: BoardRuntimePorts;
     virtualization?: {
         enabled?: boolean;
@@ -728,6 +764,8 @@ export type PublicBoardEventMap = {
         available: boolean;
     };
     "render:complete": RenderCompleteEvent;
+    "snap:guides": SnapGuidesEvent;
+    "motion:change": MotionChangeEvent;
 };
 
 // @public (undocumented)
@@ -781,6 +819,24 @@ export type SelectionChangeEvent = {
 };
 
 // @public (undocumented)
+export type SnapGuidesEvent = {
+    guides: SnapGuide[];
+};
+
+// @public
+export type SnapMode = "bounds" | "grid" | "none";
+
+// @public (undocumented)
+export type SnappingOptions = {
+    mode?: SnapMode;
+    threshold?: number;
+    gridSize?: number | ((scale: number) => number);
+};
+
+// @public (undocumented)
+export type SnappingState = Required<SnappingOptions>;
+
+// @public (undocumented)
 export type TickerPort = {
     add(listener: () => void): void;
     remove(listener: () => void): void;
@@ -818,6 +874,7 @@ export type TransformSession = {
     readonly handle: ResizeHandle;
     update(deltaWorld: Point, options?: {
         preserveAspectRatio?: boolean;
+        snap?: boolean;
     }): void;
     commit(): void;
     cancel(): void;
@@ -860,15 +917,16 @@ export type WorldBounds = {
 // dist/types--LHfgVdp.d.ts:217:9 - (ae-forgotten-export) The symbol "ReadAssetsResult" needs to be exported by the entry point types.d.ts
 // dist/types--LHfgVdp.d.ts:224:13 - (ae-forgotten-export) The symbol "AssetRecord" needs to be exported by the entry point types.d.ts
 // dist/types--LHfgVdp.d.ts:252:9 - (ae-forgotten-export) The symbol "PreviewResult" needs to be exported by the entry point types.d.ts
-// dist/types-u4rr1Mjr.d.ts:39:5 - (ae-forgotten-export) The symbol "ConnectionStyle" needs to be exported by the entry point types.d.ts
-// dist/types-u4rr1Mjr.d.ts:42:5 - (ae-forgotten-export) The symbol "ConnectionCurve" needs to be exported by the entry point types.d.ts
-// dist/types-u4rr1Mjr.d.ts:222:5 - (ae-forgotten-export) The symbol "BoardCoreOptions" needs to be exported by the entry point types.d.ts
-// dist/types-u4rr1Mjr.d.ts:225:5 - (ae-forgotten-export) The symbol "PreviewService" needs to be exported by the entry point types.d.ts
-// dist/types-u4rr1Mjr.d.ts:226:5 - (ae-forgotten-export) The symbol "CaptureService" needs to be exported by the entry point types.d.ts
-// dist/types-u4rr1Mjr.d.ts:227:5 - (ae-forgotten-export) The symbol "AssetImportService" needs to be exported by the entry point types.d.ts
-// dist/types-u4rr1Mjr.d.ts:386:9 - (ae-forgotten-export) The symbol "ViewportAnimationOptions" needs to be exported by the entry point types.d.ts
-// dist/types-u4rr1Mjr.d.ts:386:9 - (ae-forgotten-export) The symbol "ViewportAnimation" needs to be exported by the entry point types.d.ts
-// dist/types-u4rr1Mjr.d.ts:404:9 - (ae-forgotten-export) The symbol "BoardConnectionCreateInput" needs to be exported by the entry point types.d.ts
+// dist/types-CiAJFIO0.d.ts:39:5 - (ae-forgotten-export) The symbol "ConnectionStyle" needs to be exported by the entry point types.d.ts
+// dist/types-CiAJFIO0.d.ts:42:5 - (ae-forgotten-export) The symbol "ConnectionCurve" needs to be exported by the entry point types.d.ts
+// dist/types-CiAJFIO0.d.ts:228:5 - (ae-forgotten-export) The symbol "BoardCoreOptions" needs to be exported by the entry point types.d.ts
+// dist/types-CiAJFIO0.d.ts:231:5 - (ae-forgotten-export) The symbol "PreviewService" needs to be exported by the entry point types.d.ts
+// dist/types-CiAJFIO0.d.ts:232:5 - (ae-forgotten-export) The symbol "CaptureService" needs to be exported by the entry point types.d.ts
+// dist/types-CiAJFIO0.d.ts:233:5 - (ae-forgotten-export) The symbol "AssetImportService" needs to be exported by the entry point types.d.ts
+// dist/types-CiAJFIO0.d.ts:323:9 - (ae-forgotten-export) The symbol "SnapGuide" needs to be exported by the entry point types.d.ts
+// dist/types-CiAJFIO0.d.ts:465:9 - (ae-forgotten-export) The symbol "ViewportAnimationOptions" needs to be exported by the entry point types.d.ts
+// dist/types-CiAJFIO0.d.ts:465:9 - (ae-forgotten-export) The symbol "ViewportAnimation" needs to be exported by the entry point types.d.ts
+// dist/types-CiAJFIO0.d.ts:483:9 - (ae-forgotten-export) The symbol "BoardConnectionCreateInput" needs to be exported by the entry point types.d.ts
 
 // (No @packageDocumentation comment for this package)
 

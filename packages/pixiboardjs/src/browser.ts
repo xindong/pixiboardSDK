@@ -1,5 +1,7 @@
 export * from "./index";
 export * from "./dom-transformer";
+export * from "./grid";
+export * from "./snap-guides";
 export * from "./overlay-projection";
 export * from "./overlay-layer";
 export * from "./overlay-builtins";

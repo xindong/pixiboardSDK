@@ -6,12 +6,17 @@
  *
  *   .pixiboard-selection-outline[data-state="leaving"] { animation: fade-out 200ms forwards; }
  *
- * Nothing is left behind when the duration is 0 / unset or the user prefers
- * reduced motion.
+ * Nothing is left behind when the duration is 0 / unset or motion is reduced
+ * (`board.motion.reduced()`, ADR 0020).
  */
-export function leaveGhost(element: HTMLElement, duration: number | undefined, parent: Element | null = element.parentElement): void {
+export function leaveGhost(
+  element: HTMLElement,
+  duration: number | undefined,
+  reducedMotion: boolean,
+  parent: Element | null = element.parentElement,
+): void {
   if (!duration || duration <= 0 || !parent || element.style.display === "none") return;
-  if (globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+  if (reducedMotion) return;
   const ghost = element.cloneNode(true) as HTMLElement;
   ghost.dataset.state = "leaving";
   ghost.removeAttribute("id");

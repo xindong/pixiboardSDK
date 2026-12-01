@@ -41,6 +41,7 @@ export class ConnectionRenderLayer {
   private bounds?: WorldBounds;
   private destroyed = false;
   private animation: ConnectionAnimation = {};
+  private reducedMotion: () => boolean = prefersReducedMotion;
   private readonly progress = new Map<string, Progress>();
   private frame = 0;
 
@@ -98,6 +99,11 @@ export class ConnectionRenderLayer {
   }
 
   /** Reveal new connections along their path, retract removed ones back to the source. */
+  /** Decides whether animations are skipped (`board.motion.reduced()`, ADR 0020); defaults to the OS setting. */
+  setReducedMotion(reduced: () => boolean): void {
+    this.reducedMotion = reduced;
+  }
+
   setAnimation(animation: ConnectionAnimation = {}): void {
     this.animation = { ...animation };
   }
@@ -150,7 +156,7 @@ export class ConnectionRenderLayer {
   }
 
   private canAnimate(direction: "reveal" | "retract"): boolean {
-    return (this.animation[direction] ?? 0) > 0 && typeof requestAnimationFrame === "function" && !prefersReducedMotion();
+    return (this.animation[direction] ?? 0) > 0 && typeof requestAnimationFrame === "function" && !this.reducedMotion();
   }
 
   private schedule(): void {
