@@ -4,6 +4,8 @@ import {
   resizeHandleAxes,
   resizeHandleCursor,
   resolveResizeSize,
+  snapBounds,
+  snapBoundsToGrid,
   type BoardNode,
   type BoardNodePatch,
   type JsonValue,
@@ -12,8 +14,15 @@ import {
   type Point,
   type ResizeHandle,
   type ResizePolicy,
+  type SnapEdges,
+  type SnapGuide,
+  type SnapResult,
+  type SnapTargets,
+  type WorldBounds,
 } from "@pixi-board/core";
 import type {
+  MoveSession,
+  SnapMode,
   TransformBounds,
   TransformHandlePlacement,
   TransformSession,
@@ -32,6 +41,14 @@ export type TransformHost = {
   update(nodeId: string, patch: BoardNodePatch<JsonValue>): void;
   transaction(label: string, operation: () => void, options: { origin: "ui"; coalesceKey: string }): void;
   nextId(): string;
+  /** Snapping resolved for the current zoom: threshold and grid size in world units (ADR 0019). */
+  snapping?(): { mode: SnapMode; threshold: number; gridSize: number };
+  /** Target lines of nodes around `around`, excluding the moving ones. */
+  snapTargets?(exclude: ReadonlySet<string>, around: WorldBounds): SnapTargets;
+  /** World bounds of a node (rotation applied). */
+  nodeBounds?(nodeId: string): WorldBounds | undefined;
+  /** Publishes the live gesture's guides; an empty list clears them. */
+  emitGuides?(guides: SnapGuide[]): void;
 };
 
 export type TransformControllerOptions = {
@@ -44,7 +61,7 @@ export type TransformControllerOptions = {
 const DEFAULT_MIN_SIZE = 8;
 
 export class TransformController {
-  private session?: ActiveSession;
+  private session?: { commit(): void };
 
   constructor(
     private readonly host: TransformHost,
@@ -123,10 +140,35 @@ export class TransformController {
       nodes,
       bounds,
       `resize:${this.host.nextId()}`,
+      new GestureSnap(this.host, new Set(nodes.map((node) => node.id)), {
+        minX: bounds.x, minY: bounds.y, maxX: bounds.x + bounds.width, maxY: bounds.y + bounds.height,
+      }),
       {
         minWidth: this.options.minWidth ?? DEFAULT_MIN_SIZE,
         minHeight: this.options.minHeight ?? DEFAULT_MIN_SIZE,
       },
+      () => {
+        if (this.session === session) this.session = undefined;
+      },
+    );
+    this.session = session;
+    return session;
+  }
+
+  beginMove(nodeIds?: Iterable<string>): MoveSession | undefined {
+    this.session?.commit();
+    const ids = nodeIds ? [...new Set(nodeIds)] : this.host.selection();
+    const nodes = ids
+      .map((id) => this.host.getNode(id))
+      .filter((node): node is Readonly<BoardNode<JsonValue>> => node !== undefined && !node.locked);
+    if (nodes.length === 0) return undefined;
+    const start = unionBounds(nodes.map((node) => this.host.nodeBounds?.(node.id) ?? rectOf(node)));
+    const session = new ActiveMove(
+      this.host,
+      nodes,
+      start,
+      `move:${this.host.nextId()}`,
+      new GestureSnap(this.host, new Set(nodes.map((node) => node.id)), start),
       () => {
         if (this.session === session) this.session = undefined;
       },
@@ -162,15 +204,17 @@ class ActiveSession implements TransformSession {
     nodes: Array<Readonly<BoardNode<JsonValue>>>,
     private readonly groupOrigin: TransformBounds,
     private readonly coalesceKey: string,
+    private readonly snapper: GestureSnap,
     private readonly limits: { minWidth: number; minHeight: number },
     private readonly onEnd: () => void,
   ) {
     this.origins = nodes.map((node) => ({ id: node.id, type: node.type, geometry: nodeGeometry(node) }));
   }
 
-  update(deltaWorld: Point, options: { preserveAspectRatio?: boolean } = {}): void {
+  update(rawDelta: Point, options: { preserveAspectRatio?: boolean; snap?: boolean } = {}): void {
     if (this.done) return;
-    if (!Number.isFinite(deltaWorld.x) || !Number.isFinite(deltaWorld.y)) return;
+    if (!Number.isFinite(rawDelta.x) || !Number.isFinite(rawDelta.y)) return;
+    const deltaWorld = this.snapDelta(rawDelta, options.preserveAspectRatio === true, options.snap !== false);
 
     this.host.transaction(
       "Resize selection",
@@ -204,12 +248,61 @@ class ActiveSession implements TransformSession {
   commit(): void {
     if (this.done) return;
     this.done = true;
+    this.snapper.clear();
     this.onEnd();
+  }
+
+  /**
+   * Snaps only the edges the handle drags (ADR 0019). With the aspect ratio
+   * kept on a corner handle the axis needing the smaller correction wins and
+   * the other follows from the ratio; the result is an exact-ratio delta, so
+   * preserveAspectDelta() leaves it unchanged. A rotated box never snaps.
+   */
+  private snapDelta(rawDelta: Point, preserveAspectRatio: boolean, enabled: boolean): Point {
+    const box = this.groupOrigin;
+    if (box.rotation !== 0) return rawDelta;
+    const axes = resizeHandleAxes(this.handle);
+    const delta = preserveAspectRatio
+      ? preserveAspectDelta(rawDelta, this.handle, { x: box.x, y: box.y, width: box.width, height: box.height, rotation: 0 })
+      : rawDelta;
+    const rect: WorldBounds = {
+      minX: box.x + (axes.horizontal === -1 ? delta.x : 0),
+      maxX: box.x + box.width + (axes.horizontal === 1 ? delta.x : 0),
+      minY: box.y + (axes.vertical === -1 ? delta.y : 0),
+      maxY: box.y + box.height + (axes.vertical === 1 ? delta.y : 0),
+    };
+    const edgeFor = (axis: -1 | 0 | 1) => (axis === -1 ? (["min"] as const) : axis === 1 ? (["max"] as const) : []);
+    const xEdges = edgeFor(axes.horizontal);
+    const yEdges = edgeFor(axes.vertical);
+    const corner = preserveAspectRatio && xEdges.length > 0 && yEdges.length > 0 && box.width > 0 && box.height > 0;
+    if (!corner) {
+      const result = this.snapper.snap(rect, { x: xEdges, y: yEdges }, enabled);
+      this.snapper.show(result.guides);
+      return { x: delta.x + result.dx, y: delta.y + result.dy };
+    }
+    const onX = this.snapper.snap(rect, { x: xEdges, y: [] }, enabled);
+    const onY = this.snapper.snap(rect, { x: [], y: yEdges }, enabled);
+    const hitX = onX.guides.length > 0;
+    const hitY = onY.guides.length > 0;
+    if (!hitX && !hitY) {
+      this.snapper.show([]);
+      return delta;
+    }
+    const ratio = box.width / box.height;
+    if (hitX && (!hitY || Math.abs(onX.dx) <= Math.abs(onY.dy))) {
+      const x = delta.x + onX.dx;
+      this.snapper.show(onX.guides);
+      return { x, y: axes.vertical * ((axes.horizontal * x) / ratio) };
+    }
+    const y = delta.y + onY.dy;
+    this.snapper.show(onY.guides);
+    return { x: axes.horizontal * (axes.vertical * y) * ratio, y };
   }
 
   cancel(): void {
     if (this.done) return;
     this.done = true;
+    this.snapper.clear();
     // The gesture already committed real transactions, so restoring means
     // writing the captured geometry back — under the same coalesce key, so
     // the whole aborted gesture still collapses into one undo step that the
@@ -338,6 +431,123 @@ function proportionalMinimums(
   return {
     minWidth: Math.max(limits.minWidth, limits.minHeight * ratio),
     minHeight: Math.max(limits.minHeight, limits.minWidth / ratio),
+  };
+}
+
+class ActiveMove implements MoveSession {
+  readonly nodeIds: readonly string[];
+  private done = false;
+  private readonly origins: Array<{ id: string; x: number; y: number }>;
+
+  constructor(
+    private readonly host: TransformHost,
+    nodes: Array<Readonly<BoardNode<JsonValue>>>,
+    private readonly start: WorldBounds,
+    private readonly coalesceKey: string,
+    private readonly snapper: GestureSnap,
+    private readonly onEnd: () => void,
+  ) {
+    this.origins = nodes.map((node) => ({ id: node.id, x: node.x, y: node.y }));
+    this.nodeIds = this.origins.map((origin) => origin.id);
+  }
+
+  update(deltaWorld: Point, options: { snap?: boolean } = {}): { delta: Point; guides: SnapGuide[] } {
+    if (this.done || !Number.isFinite(deltaWorld.x) || !Number.isFinite(deltaWorld.y)) return { delta: { x: 0, y: 0 }, guides: [] };
+    const moved: WorldBounds = {
+      minX: this.start.minX + deltaWorld.x,
+      minY: this.start.minY + deltaWorld.y,
+      maxX: this.start.maxX + deltaWorld.x,
+      maxY: this.start.maxY + deltaWorld.y,
+    };
+    // Snap from the unsnapped position every frame, so a guide releases as
+    // soon as the pointer moves past the threshold.
+    const result = this.snapper.snap(moved, {}, options.snap !== false);
+    const delta = { x: deltaWorld.x + result.dx, y: deltaWorld.y + result.dy };
+    this.host.transaction(
+      "Move selection",
+      () => {
+        for (const origin of this.origins) this.host.update(origin.id, { x: origin.x + delta.x, y: origin.y + delta.y });
+      },
+      { origin: "ui", coalesceKey: this.coalesceKey },
+    );
+    this.snapper.show(result.guides);
+    return { delta, guides: result.guides };
+  }
+
+  commit(): void {
+    if (this.done) return;
+    this.done = true;
+    this.snapper.clear();
+    this.onEnd();
+  }
+
+  cancel(): void {
+    if (this.done) return;
+    this.done = true;
+    this.snapper.clear();
+    this.host.transaction(
+      "Move selection",
+      () => {
+        for (const origin of this.origins) {
+          if (this.host.getNode(origin.id)) this.host.update(origin.id, { x: origin.x, y: origin.y });
+        }
+      },
+      { origin: "ui", coalesceKey: this.coalesceKey },
+    );
+    this.onEnd();
+  }
+}
+
+const NO_SNAP: SnapResult = { dx: 0, dy: 0, guides: [] };
+
+/**
+ * Snapping for one gesture (ADR 0019): reads the board's snapping settings on
+ * every frame (so changing them mid-gesture takes effect), collects target
+ * lines once on first use, and publishes guides only when they change.
+ */
+class GestureSnap {
+  private targets?: SnapTargets;
+  private shown = false;
+
+  constructor(
+    private readonly host: TransformHost,
+    private readonly exclude: ReadonlySet<string>,
+    private readonly around: WorldBounds,
+  ) {}
+
+  snap(bounds: WorldBounds, edges: SnapEdges, enabled: boolean): SnapResult {
+    const settings = this.host.snapping?.();
+    if (!enabled || !settings || settings.mode === "none") return NO_SNAP;
+    if (settings.mode === "grid") {
+      // A move rounds the top-left corner; a resize rounds the edges it drags.
+      const gridEdges = edges.x || edges.y ? edges : { x: ["min"] as const, y: ["min"] as const };
+      return snapBoundsToGrid(bounds, settings.gridSize, gridEdges);
+    }
+    this.targets ??= this.host.snapTargets?.(this.exclude, this.around) ?? { x: [], y: [] };
+    return snapBounds(bounds, this.targets, settings.threshold, edges);
+  }
+
+  show(guides: SnapGuide[]): void {
+    if (guides.length === 0 && !this.shown) return;
+    this.shown = guides.length > 0;
+    this.host.emitGuides?.(guides);
+  }
+
+  clear(): void {
+    this.show([]);
+  }
+}
+
+function rectOf(node: Readonly<BoardNode<JsonValue>>): WorldBounds {
+  return { minX: node.x, minY: node.y, maxX: node.x + node.width, maxY: node.y + node.height };
+}
+
+function unionBounds(bounds: WorldBounds[]): WorldBounds {
+  return {
+    minX: Math.min(...bounds.map((b) => b.minX)),
+    minY: Math.min(...bounds.map((b) => b.minY)),
+    maxX: Math.max(...bounds.map((b) => b.maxX)),
+    maxY: Math.max(...bounds.map((b) => b.maxY)),
   };
 }
 

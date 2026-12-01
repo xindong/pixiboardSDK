@@ -36,11 +36,17 @@ export function interpolateViewport(from: ViewportSnapshot, to: ViewportSnapshot
  * and the animation stops without fighting back. Jumps immediately when
  * motion is reduced, animation frames are unavailable, or duration is 0.
  */
-export function animateViewport(port: ViewportPort, target: ViewportSnapshot, options: ViewportAnimationOptions = {}): ViewportAnimation {
+export function animateViewport(
+  port: ViewportPort,
+  target: ViewportSnapshot,
+  options: ViewportAnimationOptions = {},
+  /** `board.motion.reduced()` (ADR 0020); standalone callers fall back to the OS setting. */
+  reducedMotion: boolean = systemPrefersReducedMotion(),
+): ViewportAnimation {
   const duration = options.duration ?? 480;
   const easing = options.easing ?? easeInOutCubic;
   const from = port.get();
-  const reduced = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+  const reduced = reducedMotion;
   if (duration <= 0 || reduced || typeof requestAnimationFrame !== "function" || same(from, target) || options.signal?.aborted) {
     if (!options.signal?.aborted) port.set(target);
     return { finished: Promise.resolve(options.signal?.aborted ? "cancelled" : "completed"), cancel: () => undefined };
@@ -75,4 +81,9 @@ export function animateViewport(port: ViewportPort, target: ViewportSnapshot, op
   };
   frame = requestAnimationFrame(tick);
   return { finished, cancel: () => stop("cancelled") };
+}
+
+/** The OS "reduce motion" setting; false where media queries are unavailable. */
+export function systemPrefersReducedMotion(): boolean {
+  return globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
 }

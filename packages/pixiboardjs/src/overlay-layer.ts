@@ -47,7 +47,7 @@ export type OverlayLayerOptions = {
   /**
    * Leave a copy of a removed element in place for this many milliseconds,
    * marked `data-state="leaving"`, so the host can animate it out in CSS.
-   * Off by default; skipped when the user prefers reduced motion.
+   * Off by default; skipped while motion is reduced (`board.motion`, ADR 0020).
    */
   exitDuration?: number;
   /**
@@ -177,7 +177,7 @@ export function attachOverlayLayer(board: PixiBoard, options: OverlayLayerOption
 
   const release = (key: string, element: HTMLElement): void => {
     active.delete(key);
-    leaveGhost(element, options.exitDuration);
+    leaveGhost(element, options.exitDuration, board.motion.reduced());
     element.remove();
     if (forwardWheel) element.removeEventListener("wheel", forwardWheel);
     element.removeAttribute("style");

@@ -265,6 +265,9 @@ export class BoardViewportController {
 export type ChangeOrigin = "api" | "ui" | "plugin" | "agent" | "history" | "load" | (string & {});
 
 // @public
+export function collectSnapTargets(targets: readonly WorldBounds[]): SnapTargets;
+
+// @public
 export function connectedComponents<T extends {
     id: string;
 }>(items: readonly T[], edges: readonly LayoutEdge[]): T[][];
@@ -344,6 +347,19 @@ export type FitBoundsOptions = {
 
 // @public
 export function fitMediaRect(frame: Size, intrinsic: Size | undefined, fit?: ContentFit): MediaLayoutRect;
+
+// @public (undocumented)
+export const GRID_DEFAULTS: Readonly<GridLevels>;
+
+// @public
+export type GridLevels = {
+    size: number;
+    minScreenSize: number;
+    minLevel: number;
+};
+
+// @public
+export function gridSizeAt(scale: number, levels?: Partial<GridLevels>): number;
 
 // @public
 export function isAssetVariant(value: unknown): value is AssetVariant;
@@ -800,6 +816,49 @@ export class SelectionController {
 export type Size = {
     width: number;
     height: number;
+};
+
+// @public
+export function snapBounds(bounds: WorldBounds, targets: SnapTargets, threshold: number, edges?: SnapEdges): SnapResult;
+
+// @public
+export function snapBoundsToGrid(bounds: WorldBounds, gridSize: number, edges?: SnapEdges): SnapResult;
+
+// @public
+export type SnapEdgeKind = "min" | "center" | "max";
+
+// @public
+export type SnapEdges = {
+    x?: readonly SnapEdgeKind[];
+    y?: readonly SnapEdgeKind[];
+};
+
+// @public
+export type SnapGuide = {
+    axis: "x" | "y";
+    at: number;
+    from: number;
+    to: number;
+};
+
+// @public
+export type SnapLine = {
+    at: number;
+    from: number;
+    to: number;
+};
+
+// @public
+export type SnapResult = {
+    dx: number;
+    dy: number;
+    guides: SnapGuide[];
+};
+
+// @public
+export type SnapTargets = {
+    x: SnapLine[];
+    y: SnapLine[];
 };
 
 // @public

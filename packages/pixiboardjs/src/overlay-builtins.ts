@@ -25,7 +25,7 @@ export type SelectionOverlayOptions = {
   /**
    * Leave a copy of a removed element in place for this many milliseconds,
    * marked `data-state="leaving"`, so the host can animate it out in CSS.
-   * Off by default; skipped when the user prefers reduced motion.
+   * Off by default; skipped while motion is reduced (`board.motion`, ADR 0020).
    */
   exitDuration?: number;
   schedule?(callback: () => void): () => void;
@@ -56,7 +56,7 @@ export function attachSelectionOverlay(board: PixiBoard, options: SelectionOverl
       .map((id) => board.nodes.get(id))
       .filter(Boolean) as Array<Readonly<BoardNode<JsonValue>>>;
     if (nodes.length < 2) {
-      if (groupElement) leaveGhost(groupElement, options.exitDuration);
+      if (groupElement) leaveGhost(groupElement, options.exitDuration, board.motion.reduced());
       groupElement?.remove();
       groupElement = undefined;
       return;

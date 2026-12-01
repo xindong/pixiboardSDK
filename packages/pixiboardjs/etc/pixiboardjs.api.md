@@ -313,6 +313,9 @@ export type CaptureResult = {
 export type ChangeOrigin = "api" | "ui" | "plugin" | "agent" | "history" | "load" | (string & {});
 
 // @public
+export function collectSnapTargets(targets: readonly WorldBounds[]): SnapTargets;
+
+// @public
 export function connectedComponents<T extends {
     id: string;
 }>(items: readonly T[], edges: readonly LayoutEdge[]): T[][];
@@ -334,6 +337,7 @@ export type ConnectionLayer = {
         reveal?: number;
         retract?: number;
     }): void;
+    setReducedMotion?(reduced: () => boolean): void;
     destroy(): void;
 };
 
@@ -501,6 +505,19 @@ export function estimateTextSize(text: string, options?: TextSizeOptions): Layou
 export function fitMediaRect(frame: Size, intrinsic: Size | undefined, fit?: ContentFit): MediaLayoutRect;
 
 // @public (undocumented)
+export const GRID_DEFAULTS: Readonly<GridLevels>;
+
+// @public
+export type GridLevels = {
+    size: number;
+    minScreenSize: number;
+    minLevel: number;
+};
+
+// @public
+export function gridSizeAt(scale: number, levels?: Partial<GridLevels>): number;
+
+// @public (undocumented)
 export type HistoryChangeEvent = {
     canUndo: boolean;
     canRedo: boolean;
@@ -600,6 +617,28 @@ type MediaMetadata_2 = {
     baseUrl?: string;
 };
 export { MediaMetadata_2 as MediaMetadata }
+
+// @public (undocumented)
+export type MotionChangeEvent = {
+    preference: MotionPreference;
+    reduced: boolean;
+};
+
+// @public
+export type MotionPreference = "system" | "full" | "reduce";
+
+// @public
+export type MoveSession = {
+    readonly nodeIds: readonly string[];
+    update(deltaWorld: Point, options?: {
+        snap?: boolean;
+    }): {
+        delta: Point;
+        guides: SnapGuide[];
+    };
+    commit(): void;
+    cancel(): void;
+};
 
 // @public
 export type NodeGeometry = {
@@ -769,6 +808,12 @@ export interface PixiBoard {
         redo(): BoardChangeEvent["changeSet"] | undefined;
         clear(): void;
     };
+    readonly motion: {
+        get(): MotionPreference;
+        set(preference: MotionPreference): void;
+        reduced(): boolean;
+        onChange(listener: (event: MotionChangeEvent) => void): () => void;
+    };
     // (undocumented)
     node<Props extends JsonValue = JsonValue>(nodeId: string): NodeHandle<Props>;
     // (undocumented)
@@ -802,6 +847,10 @@ export interface PixiBoard {
     };
     // (undocumented)
     readonly signal: AbortSignal;
+    readonly snapping: {
+        get(): SnappingState;
+        configure(options: SnappingOptions): void;
+    };
     // (undocumented)
     readonly state: BoardLifecycleState;
     // (undocumented)
@@ -810,6 +859,7 @@ export interface PixiBoard {
         handles(): ReadonlyArray<TransformHandlePlacement>;
         bounds(): TransformBounds | undefined;
         begin(handle: ResizeHandle): TransformSession | undefined;
+        beginMove(nodeIds?: Iterable<string>): MoveSession | undefined;
         active(): boolean;
     };
     // (undocumented)
@@ -843,6 +893,8 @@ export type PixiBoardOptions = {
         minHeight?: number;
         handles?: readonly ResizeHandle[];
     };
+    snapping?: SnappingOptions;
+    motion?: MotionPreference;
     ports?: BoardRuntimePorts;
     virtualization?: {
         enabled?: boolean;
@@ -997,6 +1049,8 @@ export type PublicBoardEventMap = {
         available: boolean;
     };
     "render:complete": RenderCompleteEvent;
+    "snap:guides": SnapGuidesEvent;
+    "motion:change": MotionChangeEvent;
 };
 
 // @public (undocumented)
@@ -1071,6 +1125,67 @@ export type SelectionChangeEvent = {
 };
 
 // @public
+export function snapBounds(bounds: WorldBounds, targets: SnapTargets, threshold: number, edges?: SnapEdges): SnapResult;
+
+// @public
+export function snapBoundsToGrid(bounds: WorldBounds, gridSize: number, edges?: SnapEdges): SnapResult;
+
+// @public
+export type SnapEdgeKind = "min" | "center" | "max";
+
+// @public
+export type SnapEdges = {
+    x?: readonly SnapEdgeKind[];
+    y?: readonly SnapEdgeKind[];
+};
+
+// @public
+export type SnapGuide = {
+    axis: "x" | "y";
+    at: number;
+    from: number;
+    to: number;
+};
+
+// @public (undocumented)
+export type SnapGuidesEvent = {
+    guides: SnapGuide[];
+};
+
+// @public
+export type SnapLine = {
+    at: number;
+    from: number;
+    to: number;
+};
+
+// @public
+export type SnapMode = "bounds" | "grid" | "none";
+
+// @public (undocumented)
+export type SnappingOptions = {
+    mode?: SnapMode;
+    threshold?: number;
+    gridSize?: number | ((scale: number) => number);
+};
+
+// @public (undocumented)
+export type SnappingState = Required<SnappingOptions>;
+
+// @public
+export type SnapResult = {
+    dx: number;
+    dy: number;
+    guides: SnapGuide[];
+};
+
+// @public
+export type SnapTargets = {
+    x: SnapLine[];
+    y: SnapLine[];
+};
+
+// @public
 export const TEXT_DEFAULTS: {
     readonly fontSize: 26;
     readonly lineHeight: 1.3;
@@ -1128,6 +1243,7 @@ export type TransformSession = {
     readonly handle: ResizeHandle;
     update(deltaWorld: Point, options?: {
         preserveAspectRatio?: boolean;
+        snap?: boolean;
     }): void;
     commit(): void;
     cancel(): void;
@@ -1184,11 +1300,11 @@ export type WorldBounds = {
 // dist/types--LHfgVdp.d.ts:217:9 - (ae-forgotten-export) The symbol "ReadAssetsResult" needs to be exported by the entry point index.d.ts
 // dist/types--LHfgVdp.d.ts:224:13 - (ae-forgotten-export) The symbol "AssetRecord" needs to be exported by the entry point index.d.ts
 // dist/types--LHfgVdp.d.ts:252:9 - (ae-forgotten-export) The symbol "PreviewResult" needs to be exported by the entry point index.d.ts
-// dist/types-u4rr1Mjr.d.ts:39:5 - (ae-forgotten-export) The symbol "ConnectionStyle" needs to be exported by the entry point index.d.ts
-// dist/types-u4rr1Mjr.d.ts:42:5 - (ae-forgotten-export) The symbol "ConnectionCurve" needs to be exported by the entry point index.d.ts
-// dist/types-u4rr1Mjr.d.ts:222:5 - (ae-forgotten-export) The symbol "BoardCoreOptions" needs to be exported by the entry point index.d.ts
-// dist/types-u4rr1Mjr.d.ts:225:5 - (ae-forgotten-export) The symbol "PreviewService" needs to be exported by the entry point index.d.ts
-// dist/types-u4rr1Mjr.d.ts:226:5 - (ae-forgotten-export) The symbol "CaptureService" needs to be exported by the entry point index.d.ts
+// dist/types-CiAJFIO0.d.ts:39:5 - (ae-forgotten-export) The symbol "ConnectionStyle" needs to be exported by the entry point index.d.ts
+// dist/types-CiAJFIO0.d.ts:42:5 - (ae-forgotten-export) The symbol "ConnectionCurve" needs to be exported by the entry point index.d.ts
+// dist/types-CiAJFIO0.d.ts:228:5 - (ae-forgotten-export) The symbol "BoardCoreOptions" needs to be exported by the entry point index.d.ts
+// dist/types-CiAJFIO0.d.ts:231:5 - (ae-forgotten-export) The symbol "PreviewService" needs to be exported by the entry point index.d.ts
+// dist/types-CiAJFIO0.d.ts:232:5 - (ae-forgotten-export) The symbol "CaptureService" needs to be exported by the entry point index.d.ts
 
 // (No @packageDocumentation comment for this package)
 

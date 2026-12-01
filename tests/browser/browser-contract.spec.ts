@@ -216,3 +216,22 @@ test("connections live in core, overlays leave exit copies, and the viewport ani
   expect(result.landed).toEqual({ scale: 2, offset: { x: 50, y: 30 } });
   expect(result.interrupted).toBe("interrupted");
 });
+
+test("move sessions snap with guides, the grid follows zoom levels, and the motion preference overrides the OS", async ({ page }) => {
+  const result = await page.evaluate(() => window.pixiBoardBrowserContracts.runSnappingBrowserContract());
+  expect(result.gridDots).toEqual({ image: true, size: "12px 12px" });
+  expect(result.gridZoomed).toEqual({ size: "12px 12px", position: "1px 6px" });
+  expect(result.gridLines).toBe(2);
+  expect(result.gridNone).toEqual({ image: "", color: "rgb(250, 250, 250)" });
+  expect(result.snapped.delta).toEqual({ x: -260, y: 0 });
+  expect(result.snapped.guides).toContainEqual({ axis: "x", at: 40, from: 40, to: 240 });
+  expect(result.drawn).toContainEqual({ axis: "x", left: "39.5px" });
+  expect(result.releasedDelta).toEqual({ x: -230, y: 0 });
+  expect(result.afterRelease).toBe(0);
+  expect(result.afterCommit).toEqual({ guides: 0, x: 40 });
+  expect(result.afterUndo).toBe(300);
+  expect(result.reducedLeaving).toBe(0);
+  expect(result.jumpedScale).toBe(2);
+  expect(result.jumpResult).toBe("completed");
+  expect(result.fullLeaving).toBeGreaterThan(0);
+});

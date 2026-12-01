@@ -1,6 +1,8 @@
-import { animateViewport } from "./viewport-animation";
+import { animateViewport, systemPrefersReducedMotion } from "./viewport-animation";
 import {
   BoardCore,
+  collectSnapTargets,
+  gridSizeAt,
   NodeNotFoundError,
   type BoardChangeEvent,
   type BoardNode,
@@ -8,6 +10,8 @@ import {
   type BoardNodePatch,
   type JsonValue,
   type NodeTypeDefinition as InternalNodeTypeDefinition,
+  type SnapTargets,
+  type WorldBounds,
 } from "@pixi-board/core";
 import {
   CapabilityUnavailableError,
@@ -29,6 +33,7 @@ import type {
   BoardLifecycleState,
   CaptureInput,
   CustomNodeRendererRegistry,
+  MotionPreference,
   NodeQuery,
   NodeHandle,
   NodeResizeRequest,
@@ -37,6 +42,8 @@ import type {
   PixiBoardOptions,
   PublicBoardEventMap,
   RuntimeRenderer,
+  SnappingOptions,
+  SnappingState,
 } from "./types";
 
 export * from "./errors";
@@ -53,6 +60,18 @@ export {
   rectsBounds,
   rectsOverlap,
   TEXT_DEFAULTS,
+  collectSnapTargets,
+  GRID_DEFAULTS,
+  gridSizeAt,
+  snapBounds,
+  snapBoundsToGrid,
+  type GridLevels,
+  type SnapEdgeKind,
+  type SnapEdges,
+  type SnapGuide,
+  type SnapLine,
+  type SnapResult,
+  type SnapTargets,
   type BoardConnection,
   type BoardConnectionCreateInput,
   type LayeredBlock,
@@ -183,6 +202,26 @@ class PublicNodeHandle<Props extends JsonValue = JsonValue> implements NodeHandl
   }
 }
 
+const DEFAULT_SNAP_THRESHOLD = 6;
+const MAX_SNAP_TARGETS = 800;
+const SNAP_MODES = new Set(["bounds", "grid", "none"]);
+const MOTION_PREFERENCES = new Set(["system", "full", "reduce"]);
+
+function resolveSnapping(current: SnappingState, patch: SnappingOptions): SnappingState {
+  const next = { ...current, ...Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined)) } as SnappingState;
+  if (!SNAP_MODES.has(next.mode)) throw new RangeError(`snapping.mode must be "bounds", "grid" or "none"; got ${String(next.mode)}`);
+  if (!Number.isFinite(next.threshold) || next.threshold < 0) throw new RangeError("snapping.threshold must be a non-negative number of screen pixels");
+  if (typeof next.gridSize !== "function" && (!Number.isFinite(next.gridSize) || next.gridSize <= 0)) {
+    throw new RangeError("snapping.gridSize must be a positive number or a function of the zoom scale");
+  }
+  return next;
+}
+
+function resolveMotion(preference: MotionPreference): MotionPreference {
+  if (!MOTION_PREFERENCES.has(preference)) throw new RangeError(`motion must be "system", "full" or "reduce"; got ${String(preference)}`);
+  return preference;
+}
+
 class PixiBoardFacade implements PixiBoard {
   readonly ready: Promise<void>;
   readonly signal: AbortSignal;
@@ -195,7 +234,11 @@ class PixiBoardFacade implements PixiBoard {
   readonly history: PixiBoard["history"];
   readonly document: PixiBoard["document"];
   readonly connections: PixiBoard["connections"];
+  readonly snapping: PixiBoard["snapping"];
+  readonly motion: PixiBoard["motion"];
 
+  private snappingState: SnappingState;
+  private motionPreference: MotionPreference;
   private lifecycle: BoardLifecycleState = "created";
   private viewportAnimation?: { cancel(): void };
   private readonly abortController = new AbortController();
@@ -272,6 +315,8 @@ class PixiBoardFacade implements PixiBoard {
       get: (type) => { this.assertAlive(); return this.core.nodeTypes.get(type); },
       list: () => { this.assertAlive(); return this.core.nodeTypes.list(); },
     };
+    this.snappingState = resolveSnapping({ mode: "none", threshold: DEFAULT_SNAP_THRESHOLD, gridSize: (scale: number) => gridSizeAt(scale) }, options.snapping ?? {});
+    this.motionPreference = resolveMotion(options.motion ?? "system");
     this.transformController = new TransformController({
       selection: () => this.core.selection.get(),
       getNode: (nodeId) => this.core.nodes.get(nodeId),
@@ -281,12 +326,38 @@ class PixiBoardFacade implements PixiBoard {
       transaction: (label, operation, transactionOptions) =>
         this.transaction(label, operation, transactionOptions),
       nextId: () => `${++this.transformSequence}`,
+      snapping: () => {
+        const { scale } = this.core.viewport.get();
+        const { mode, threshold, gridSize } = this.snappingState;
+        return { mode, threshold: threshold / scale, gridSize: typeof gridSize === "function" ? gridSize(scale) : gridSize };
+      },
+      snapTargets: (exclude, around) => this.snapTargets(exclude, around),
+      nodeBounds: (nodeId) => (this.core.nodes.get(nodeId) ? this.core.getBounds(nodeId) : undefined),
+      emitGuides: (guides) => { if (!this.signal.aborted) this.events.emit("snap:guides", { guides }); },
     }, this.options.transform ?? {});
     this.transform = {
       handles: () => { this.assertAlive(); return this.transformController.handles(); },
       bounds: () => { this.assertAlive(); return this.transformController.bounds(); },
       begin: (handle) => { this.assertAlive(); return this.transformController.begin(handle); },
+      beginMove: (nodeIds) => { this.assertAlive(); return this.transformController.beginMove(nodeIds); },
       active: () => this.transformController.active(),
+    };
+    this.snapping = {
+      get: () => ({ ...this.snappingState }),
+      configure: (patch) => { this.assertAlive(); this.snappingState = resolveSnapping(this.snappingState, patch); },
+    };
+    this.motion = {
+      get: () => this.motionPreference,
+      set: (preference) => {
+        this.assertAlive();
+        const next = resolveMotion(preference);
+        if (next === this.motionPreference) return;
+        const before = this.motion.reduced();
+        this.motionPreference = next;
+        if (this.motion.reduced() !== before) this.emitMotionChange();
+      },
+      reduced: () => (this.motionPreference === "system" ? systemPrefersReducedMotion() : this.motionPreference === "reduce"),
+      onChange: (listener) => this.on("motion:change", listener),
     };
     this.selection = {
       get: () => { this.assertAlive(); return this.core.selection.get(); },
@@ -308,7 +379,7 @@ class PixiBoardFacade implements PixiBoard {
         const animation = animateViewport({ get: () => this.core.viewport.get(), set: (value) => { if (!this.signal.aborted) this.core.viewport.set(value); } }, target, {
           ...animationOptions,
           signal: combineSignals(this.signal, animationOptions?.signal),
-        });
+        }, this.motion.reduced());
         this.viewportAnimation = animation;
         return animation;
       },
@@ -524,7 +595,43 @@ class PixiBoardFacade implements PixiBoard {
     if (!this.signal.aborted) this.lifecycle = "ready";
   }
 
+  private emitMotionChange(): void {
+    if (!this.signal.aborted) this.events.emit("motion:change", { preference: this.motionPreference, reduced: this.motion.reduced() });
+  }
+
+  /**
+   * Snap targets for a gesture (ADR 0019): visible nodes within one screen of
+   * the viewport on every side (everything when the screen size is unknown),
+   * minus the moving ones, nearest MAX_SNAP_TARGETS first.
+   */
+  private snapTargets(exclude: ReadonlySet<string>, around: WorldBounds): SnapTargets {
+    const visible = this.core.viewport.visibleWorldBounds();
+    const area = visible && {
+      minX: visible.minX - (visible.maxX - visible.minX),
+      minY: visible.minY - (visible.maxY - visible.minY),
+      maxX: visible.maxX + (visible.maxX - visible.minX),
+      maxY: visible.maxY + (visible.maxY - visible.minY),
+    };
+    let bounds = this.core.nodes.list({ visible: true, ...(area ? { bounds: area } : {}) })
+      .filter((node) => !exclude.has(node.id))
+      .map((node) => this.core.getBounds(node.id));
+    if (bounds.length > MAX_SNAP_TARGETS) {
+      const cx = (around.minX + around.maxX) / 2;
+      const cy = (around.minY + around.maxY) / 2;
+      const distance = (b: WorldBounds) => Math.hypot((b.minX + b.maxX) / 2 - cx, (b.minY + b.maxY) / 2 - cy);
+      bounds = bounds.sort((a, b) => distance(a) - distance(b)).slice(0, MAX_SNAP_TARGETS);
+    }
+    return collectSnapTargets(bounds);
+  }
+
   private bindCoreEvents(): void {
+    // Under "system" the OS setting can change while the board is open.
+    const media = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)");
+    if (media?.addEventListener) {
+      const listener = () => { if (this.motionPreference === "system") this.emitMotionChange(); };
+      media.addEventListener("change", listener);
+      this.cleanup.add(() => media.removeEventListener("change", listener));
+    }
     this.cleanup.add(this.core.on("change", (event) => this.queueChange(event)));
     this.cleanup.add(this.core.on("selection:change", (event) => {
       if (!this.signal.aborted) this.events.emit("selection:change", event);

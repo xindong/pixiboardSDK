@@ -42,6 +42,8 @@
 - [adr/0016-single-public-package-subpaths.md](adr/0016-single-public-package-subpaths.md)
 - [adr/0017-connections-first-class.md](adr/0017-connections-first-class.md)
 - [adr/0018-agent-write-placement-and-results.md](adr/0018-agent-write-placement-and-results.md)
+- [adr/0019-move-sessions-and-snapping.md](adr/0019-move-sessions-and-snapping.md)
+- [adr/0020-motion-preference.md](adr/0020-motion-preference.md)
 
 ## 完成定义
 

@@ -62,6 +62,7 @@ const DROP_MIN_DISTANCE = 6;
 export async function attachConnections(board: PixiBoard, options: ConnectionsOptions) {
   const layer = await board.createConnectionLayer();
   layer.setAnimation?.(options.animation);
+  layer.setReducedMotion?.(() => board.motion.reduced());
   const surface = options.surface;
   const overlay = options.overlay ?? surface;
   const persistSettings = options.persistSettings !== false;
@@ -134,7 +135,7 @@ export async function attachConnections(board: PixiBoard, options: ConnectionsOp
   const projectPort = () => {
     const node = hover ? nodes.get(hover) : undefined;
     const display = canInteract() && canConnect(node) && !drag ? "block" : "none";
-    if (display === "none" && port.style.display === "block") leaveGhost(port, options.exitDuration, overlay);
+    if (display === "none" && port.style.display === "block") leaveGhost(port, options.exitDuration, board.motion.reduced(), overlay);
     port.style.display = display;
     if (!node) return;
     const point = portPosition(node);

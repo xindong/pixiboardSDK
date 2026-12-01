@@ -6,8 +6,10 @@ import {
   NativeOpfsPort,
   attachConnections,
   attachDomTransformer,
+  attachGrid,
   attachOverlayLayer,
   attachSelectionOverlay,
+  attachSnapGuides,
   createPixiBoard,
   runBrowserAdapterContract,
 } from "pixiboardjs/browser";
@@ -642,6 +644,85 @@ async function runAgentFirstBrowserContract() {
   return { linked, selected, justDeselected, afterExit, portShown, portLeaving, afterRemove, midScale, completed, landed, interrupted };
 }
 
+async function runSnappingBrowserContract() {
+  const host = document.createElement("div");
+  host.style.cssText = "position:fixed;left:0;top:0;width:640px;height:400px;";
+  const overlay = document.createElement("div");
+  overlay.style.cssText = "position:absolute;inset:0;pointer-events:none;";
+  host.append(overlay);
+  document.body.append(host);
+  const board = await createPixiBoard({ container: host, snapping: { mode: "bounds" } });
+  await board.ready;
+  board.viewport.set({ scale: 1, offset: { x: 0, y: 0 } });
+  await board.nodeTypes.register({
+    type: "snap.card", version: 1, defaults: {}, validate: () => ({}),
+    getBounds: (node) => ({ minX: node.x, minY: node.y, maxX: node.x + node.width, maxY: node.y + node.height }),
+  });
+  const a = await board.nodes.create({ type: "snap.card", x: 40, y: 40, width: 100, height: 60, props: {} });
+  const b = await board.nodes.create({ type: "snap.card", x: 300, y: 200, width: 80, height: 40, props: {} });
+  const frame = () => new Promise((resolve) => requestAnimationFrame(() => resolve()));
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  // Grid background: CSS only, follows zoom levels, restores on "none" / destroy.
+  host.style.backgroundColor = "rgb(250, 250, 250)";
+  const grid = attachGrid(board, { container: host });
+  const gridDots = { image: host.style.backgroundImage.startsWith("radial-gradient"), size: host.style.backgroundSize };
+  board.viewport.set({ scale: 0.5, offset: { x: 7, y: 0 } });
+  const gridZoomed = { size: host.style.backgroundSize, position: host.style.backgroundPosition };
+  grid.setMode("lines");
+  const gridLines = host.style.backgroundImage.split("linear-gradient").length - 1;
+  grid.setMode("none");
+  const gridNone = { image: host.style.backgroundImage, color: host.style.backgroundColor };
+  grid.destroy();
+  board.viewport.set({ scale: 1, offset: { x: 0, y: 0 } });
+
+  // Move session + guides overlay: snap, draw, release, clear, one undo step.
+  const guides = attachSnapGuides(board, { container: overlay });
+  const visibleGuides = () => [...overlay.querySelectorAll(".pixiboard-snap-guide")].filter((el) => el.style.display !== "none");
+  const move = board.transform.beginMove([b.id]);
+  const snapped = move.update({ x: -256, y: 0 }); // left edge 44 → 40
+  await frame();
+  const drawn = visibleGuides().map((el) => ({ axis: el.dataset.axis, left: el.style.left }));
+  const released = move.update({ x: -230, y: 0 });
+  await frame();
+  const afterRelease = visibleGuides().length;
+  move.update({ x: -256, y: 0 });
+  move.commit();
+  await frame();
+  const afterCommit = { guides: visibleGuides().length, x: board.nodes.get(b.id).x };
+  board.history.undo();
+  const afterUndo = board.nodes.get(b.id).x;
+
+  // Motion preference: reduce skips exit copies and viewport animation.
+  board.motion.set("reduce");
+  const selection = attachSelectionOverlay(board, { container: overlay, exitDuration: 200 });
+  board.selection.set([a.id]);
+  await frame(); await frame();
+  board.selection.set([]);
+  await frame(); await frame();
+  const reducedLeaving = document.querySelectorAll('.pixiboard-selection-outline[data-state="leaving"]').length;
+  const jump = board.viewport.animateTo({ scale: 2, offset: { x: 10, y: 10 } }, { duration: 400 });
+  const jumpedScale = board.viewport.get().scale;
+  const jumpResult = await jump.finished;
+  board.motion.set("full");
+  board.selection.set([a.id]);
+  await frame(); await frame();
+  board.selection.set([]);
+  await frame(); await frame();
+  const fullLeaving = document.querySelectorAll('.pixiboard-selection-outline[data-state="leaving"]').length;
+  await sleep(240);
+
+  selection.destroy();
+  guides.destroy();
+  await board.destroy();
+  host.remove();
+  return {
+    gridDots, gridZoomed, gridLines, gridNone,
+    snapped, drawn, releasedDelta: released.delta, afterRelease, afterCommit, afterUndo,
+    reducedLeaving, jumpedScale, jumpResult, fullLeaving,
+  };
+}
+
 export const browserContracts = {
   seedReloadContract,
   readReloadContract,
@@ -653,4 +734,5 @@ export const browserContracts = {
   runOverlayLayerContract,
   runConnectionDropContract,
   runAgentFirstBrowserContract,
+  runSnappingBrowserContract,
 };
