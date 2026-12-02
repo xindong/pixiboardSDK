@@ -1,4 +1,4 @@
-import type { AssetRecord, AssetRef, BoardChangeSet, BoardConnection, BoardCore, LayoutSide, LayoutSpacing, BoardDocument, BoardNode, BoardNodeCreateInput, BoardNodePatch, ContentFit, JsonValue, NodeListFilter, ViewportSnapshot } from "@pixi-board/core";
+import type { AssetRecord, AssetRef, BoardChangeSet, BoardConnection, BoardCore, LayoutSide, LayoutSpacing, BoardDocument, BoardNode, BoardNodeCreateInput, BoardNodePatch, ContentFit, JsonValue, NodeListFilter, NodeTextContent, ViewportSnapshot } from "@pixi-board/core";
 export type { AssetRecord, BoardChangeSet, BoardConnection, BoardNode, JsonValue } from "@pixi-board/core";
 
 export type RequestOptions = { signal?: AbortSignal; requestId?: string };
@@ -122,12 +122,19 @@ export type WriteResult = { changed: boolean; nodes: readonly BoardNode[]; asset
  */
 export type ReadTextService = (input: { assetId: string }, options: RequestOptions) => Promise<string> | string;
 export type ReadTextResult = { assetId: string; text: string; revision: number; requestId?: string };
+/** What generic tools may know about a registered node type (ADR 0021). */
+export type NodeTypeDescription = { type: string; textContent?: NodeTextContent; assetKinds?: readonly string[] };
 export type PreviewResult = { nodeId: string; dataUrl: string; mimeType: string; width?: number; height?: number; revision: number; requestId?: string };
 export type CaptureResult = { dataUrl: string; mimeType: string; width?: number; height?: number; revision: number; requestId?: string };
 export type PreviewService = (input: { nodeId: string; maxWidth?: number; maxHeight?: number; frameNumber?: number; fps?: number }, options: RequestOptions) => Promise< Omit<PreviewResult, "revision" | "requestId"> > | Omit<PreviewResult, "revision" | "requestId">;
 export type CaptureService = (input: JsonValue, options: RequestOptions) => Promise<Omit<CaptureResult, "revision" | "requestId">> | Omit<CaptureResult, "revision" | "requestId">;
 export type BoardCapabilities = {
   availability: { preview: boolean; capture: boolean; import: boolean; readText: boolean };
+  /**
+   * Registered node types (ADR 0021). `describe` resolves where a type keeps its
+   * text (declared, or the `"text"` convention) and which asset kinds it takes.
+   */
+  nodeTypes: { list(): readonly string[]; describe(type: string): NodeTypeDescription | undefined };
   document: { snapshot(options?: RequestOptions): Promise<Readonly<BoardDocument>>; load(input: unknown, options?: DocumentLoadOptions & WriteOptions): Promise<{ changed: boolean; revision: number; changeSet: BoardChangeSet; requestId?: string }>; validate(input: unknown, options?: RequestOptions): Promise<BoardDocument> };
   nodes: { read(input?: ReadNodesInput, options?: RequestOptions): Promise<ReadNodesResult>; create(input: { nodes: readonly CreateNodeInput[]; /** Place nodes given without x and y next to related nodes or existing content (ADR 0018). */ autoPlace?: boolean } & NodeWriteBatch, options?: WriteOptions): Promise<WriteResult>; update(input: { nodes: readonly UpdateNodeInput[] } & NodeWriteBatch, options?: WriteOptions): Promise<WriteResult>; delete(input: { nodeIds: readonly string[] }, options?: WriteOptions): Promise<WriteResult> };
   /** Connections between nodes (ADR 0017). */

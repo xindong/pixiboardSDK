@@ -8,6 +8,7 @@ import {
   preferredMediaNodeSize,
   readConnections,
   rectsBounds,
+  resolveTextContent,
   type BoardConnection,
   type LayoutRect,
   type LayoutSpacing,
@@ -64,6 +65,15 @@ export function createBoardCapabilities(core: BoardCore, services: BoardCapabili
 
   const capabilities: BoardCapabilities = {
     availability: { preview: Boolean(services.preview), capture: Boolean(services.capture), import: Boolean(services.import), readText: Boolean(services.readText) },
+    nodeTypes: {
+      list: () => core.nodeTypes.list().map((definition) => definition.type),
+      describe: (type) => {
+        const definition = core.nodeTypes.get(type);
+        const textContent = resolveTextContent(type, definition);
+        if (!definition && !textContent) return undefined;
+        return { type, ...(textContent ? { textContent } : {}), ...(definition?.assetKinds ? { assetKinds: definition.assetKinds } : {}) };
+      },
+    },
     document: {
       snapshot: async (options = {}) => { aborted(options.signal); return core.document.snapshot(); },
       validate: async (input, options = {}) => { try { aborted(options.signal); return core.document.validate(input); } catch (error) { throw mapCoreError(error); } },
