@@ -19,6 +19,11 @@ export type BoardCapabilities = {
         preview: boolean;
         capture: boolean;
         import: boolean;
+        readText: boolean;
+    };
+    nodeTypes: {
+        list(): readonly string[];
+        describe(type: string): NodeTypeDescription | undefined;
     };
     document: {
         snapshot(options?: RequestOptions): Promise<Readonly<BoardDocument>>;
@@ -71,6 +76,9 @@ export type BoardCapabilities = {
         remove(input: {
             assetIds: readonly string[];
         }, options?: WriteOptions): Promise<WriteResult>;
+        readText(input: {
+            assetId: string;
+        }, options?: RequestOptions): Promise<ReadTextResult>;
     };
     selection: {
         get(options?: RequestOptions): Promise<readonly string[]>;
@@ -902,31 +910,33 @@ export type WorldBounds = {
 
 // Warnings were encountered during analysis:
 //
-// dist/types--LHfgVdp.d.ts:178:9 - (ae-forgotten-export) The symbol "RequestOptions" needs to be exported by the entry point types.d.ts
-// dist/types--LHfgVdp.d.ts:179:9 - (ae-forgotten-export) The symbol "DocumentLoadOptions_2" needs to be exported by the entry point types.d.ts
-// dist/types--LHfgVdp.d.ts:179:9 - (ae-forgotten-export) The symbol "WriteOptions" needs to be exported by the entry point types.d.ts
-// dist/types--LHfgVdp.d.ts:182:13 - (ae-forgotten-export) The symbol "BoardChangeSet" needs to be exported by the entry point types.d.ts
-// dist/types--LHfgVdp.d.ts:188:9 - (ae-forgotten-export) The symbol "ReadNodesInput" needs to be exported by the entry point types.d.ts
-// dist/types--LHfgVdp.d.ts:188:9 - (ae-forgotten-export) The symbol "ReadNodesResult" needs to be exported by the entry point types.d.ts
-// dist/types--LHfgVdp.d.ts:189:9 - (ae-forgotten-export) The symbol "NodeWriteBatch" needs to be exported by the entry point types.d.ts
-// dist/types--LHfgVdp.d.ts:189:9 - (ae-forgotten-export) The symbol "WriteResult" needs to be exported by the entry point types.d.ts
-// dist/types--LHfgVdp.d.ts:190:13 - (ae-forgotten-export) The symbol "CreateNodeInput" needs to be exported by the entry point types.d.ts
-// dist/types--LHfgVdp.d.ts:194:13 - (ae-forgotten-export) The symbol "UpdateNodeInput" needs to be exported by the entry point types.d.ts
-// dist/types--LHfgVdp.d.ts:205:13 - (ae-forgotten-export) The symbol "BoardConnection" needs to be exported by the entry point types.d.ts
-// dist/types--LHfgVdp.d.ts:210:13 - (ae-forgotten-export) The symbol "ConnectionInput" needs to be exported by the entry point types.d.ts
-// dist/types--LHfgVdp.d.ts:217:9 - (ae-forgotten-export) The symbol "ReadAssetsResult" needs to be exported by the entry point types.d.ts
-// dist/types--LHfgVdp.d.ts:224:13 - (ae-forgotten-export) The symbol "AssetRecord" needs to be exported by the entry point types.d.ts
-// dist/types--LHfgVdp.d.ts:252:9 - (ae-forgotten-export) The symbol "PreviewResult" needs to be exported by the entry point types.d.ts
-// dist/types-CiAJFIO0.d.ts:39:5 - (ae-forgotten-export) The symbol "ConnectionStyle" needs to be exported by the entry point types.d.ts
-// dist/types-CiAJFIO0.d.ts:42:5 - (ae-forgotten-export) The symbol "ConnectionCurve" needs to be exported by the entry point types.d.ts
-// dist/types-CiAJFIO0.d.ts:228:5 - (ae-forgotten-export) The symbol "BoardCoreOptions" needs to be exported by the entry point types.d.ts
-// dist/types-CiAJFIO0.d.ts:231:5 - (ae-forgotten-export) The symbol "PreviewService" needs to be exported by the entry point types.d.ts
-// dist/types-CiAJFIO0.d.ts:232:5 - (ae-forgotten-export) The symbol "CaptureService" needs to be exported by the entry point types.d.ts
-// dist/types-CiAJFIO0.d.ts:233:5 - (ae-forgotten-export) The symbol "AssetImportService" needs to be exported by the entry point types.d.ts
-// dist/types-CiAJFIO0.d.ts:323:9 - (ae-forgotten-export) The symbol "SnapGuide" needs to be exported by the entry point types.d.ts
-// dist/types-CiAJFIO0.d.ts:465:9 - (ae-forgotten-export) The symbol "ViewportAnimationOptions" needs to be exported by the entry point types.d.ts
-// dist/types-CiAJFIO0.d.ts:465:9 - (ae-forgotten-export) The symbol "ViewportAnimation" needs to be exported by the entry point types.d.ts
-// dist/types-CiAJFIO0.d.ts:483:9 - (ae-forgotten-export) The symbol "BoardConnectionCreateInput" needs to be exported by the entry point types.d.ts
+// dist/types-9dezlU-N.d.ts:39:5 - (ae-forgotten-export) The symbol "ConnectionStyle" needs to be exported by the entry point types.d.ts
+// dist/types-9dezlU-N.d.ts:42:5 - (ae-forgotten-export) The symbol "ConnectionCurve" needs to be exported by the entry point types.d.ts
+// dist/types-9dezlU-N.d.ts:228:5 - (ae-forgotten-export) The symbol "BoardCoreOptions" needs to be exported by the entry point types.d.ts
+// dist/types-9dezlU-N.d.ts:231:5 - (ae-forgotten-export) The symbol "PreviewService" needs to be exported by the entry point types.d.ts
+// dist/types-9dezlU-N.d.ts:232:5 - (ae-forgotten-export) The symbol "CaptureService" needs to be exported by the entry point types.d.ts
+// dist/types-9dezlU-N.d.ts:233:5 - (ae-forgotten-export) The symbol "AssetImportService" needs to be exported by the entry point types.d.ts
+// dist/types-9dezlU-N.d.ts:323:9 - (ae-forgotten-export) The symbol "SnapGuide" needs to be exported by the entry point types.d.ts
+// dist/types-9dezlU-N.d.ts:465:9 - (ae-forgotten-export) The symbol "ViewportAnimationOptions" needs to be exported by the entry point types.d.ts
+// dist/types-9dezlU-N.d.ts:465:9 - (ae-forgotten-export) The symbol "ViewportAnimation" needs to be exported by the entry point types.d.ts
+// dist/types-9dezlU-N.d.ts:483:9 - (ae-forgotten-export) The symbol "BoardConnectionCreateInput" needs to be exported by the entry point types.d.ts
+// dist/types-XNGlEQKO.d.ts:210:9 - (ae-forgotten-export) The symbol "NodeTypeDescription" needs to be exported by the entry point types.d.ts
+// dist/types-XNGlEQKO.d.ts:213:9 - (ae-forgotten-export) The symbol "RequestOptions" needs to be exported by the entry point types.d.ts
+// dist/types-XNGlEQKO.d.ts:214:9 - (ae-forgotten-export) The symbol "DocumentLoadOptions_2" needs to be exported by the entry point types.d.ts
+// dist/types-XNGlEQKO.d.ts:214:9 - (ae-forgotten-export) The symbol "WriteOptions" needs to be exported by the entry point types.d.ts
+// dist/types-XNGlEQKO.d.ts:217:13 - (ae-forgotten-export) The symbol "BoardChangeSet" needs to be exported by the entry point types.d.ts
+// dist/types-XNGlEQKO.d.ts:223:9 - (ae-forgotten-export) The symbol "ReadNodesInput" needs to be exported by the entry point types.d.ts
+// dist/types-XNGlEQKO.d.ts:223:9 - (ae-forgotten-export) The symbol "ReadNodesResult" needs to be exported by the entry point types.d.ts
+// dist/types-XNGlEQKO.d.ts:224:9 - (ae-forgotten-export) The symbol "NodeWriteBatch" needs to be exported by the entry point types.d.ts
+// dist/types-XNGlEQKO.d.ts:224:9 - (ae-forgotten-export) The symbol "WriteResult" needs to be exported by the entry point types.d.ts
+// dist/types-XNGlEQKO.d.ts:225:13 - (ae-forgotten-export) The symbol "CreateNodeInput" needs to be exported by the entry point types.d.ts
+// dist/types-XNGlEQKO.d.ts:229:13 - (ae-forgotten-export) The symbol "UpdateNodeInput" needs to be exported by the entry point types.d.ts
+// dist/types-XNGlEQKO.d.ts:240:13 - (ae-forgotten-export) The symbol "BoardConnection" needs to be exported by the entry point types.d.ts
+// dist/types-XNGlEQKO.d.ts:245:13 - (ae-forgotten-export) The symbol "ConnectionInput" needs to be exported by the entry point types.d.ts
+// dist/types-XNGlEQKO.d.ts:252:9 - (ae-forgotten-export) The symbol "ReadAssetsResult" needs to be exported by the entry point types.d.ts
+// dist/types-XNGlEQKO.d.ts:259:13 - (ae-forgotten-export) The symbol "AssetRecord" needs to be exported by the entry point types.d.ts
+// dist/types-XNGlEQKO.d.ts:265:9 - (ae-forgotten-export) The symbol "ReadTextResult" needs to be exported by the entry point types.d.ts
+// dist/types-XNGlEQKO.d.ts:291:9 - (ae-forgotten-export) The symbol "PreviewResult" needs to be exported by the entry point types.d.ts
 
 // (No @packageDocumentation comment for this package)
 

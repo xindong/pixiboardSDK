@@ -8,6 +8,7 @@ import {
   preferredMediaNodeSize,
   readConnections,
   rectsBounds,
+  resolveTextContent,
   type BoardConnection,
   type LayoutRect,
   type LayoutSpacing,
@@ -18,13 +19,13 @@ import {
   type BoardNodeCreateInput,
   type JsonValue,
 } from "@pixi-board/core";
-import { aborted, CapabilityError, CapabilityUnavailableError, mapCoreError } from "./errors.ts";
-import type { AssetImportRequest, AssetImportService, BoardCapabilities, CaptureService, ConnectionInput, CreateNodeInput, NodePlacement, ImportedAsset, PreviewService, ReadNodesInput, UpdateNodeInput, WriteOptions } from "./types.ts";
+import { aborted, AssetUnavailableError, CapabilityError, CapabilityUnavailableError, mapCoreError } from "./errors.ts";
+import type { AssetImportRequest, AssetImportService, BoardCapabilities, CaptureService, ConnectionInput, CreateNodeInput, NodePlacement, ImportedAsset, PreviewService, ReadNodesInput, ReadTextService, ReplacedContent, UpdateNodeInput, WriteOptions } from "./types.ts";
 
 export * from "./types.ts";
 export * from "./errors.ts";
 
-export type BoardCapabilityServices = { preview?: PreviewService; capture?: CaptureService; import?: AssetImportService };
+export type BoardCapabilityServices = { preview?: PreviewService; capture?: CaptureService; import?: AssetImportService; readText?: ReadTextService };
 
 export function createBoardCapabilities(core: BoardCore, services: BoardCapabilityServices = {}): BoardCapabilities {
   const transact = <T>(label: string, options: WriteOptions, operation: () => T) => {
@@ -48,7 +49,7 @@ export function createBoardCapabilities(core: BoardCore, services: BoardCapabili
     const hasMore = start + out.length < items.length;
     return { out, page: { hasMore, ...(hasMore ? { nextCursor: String(start + out.length) } : {}) } };
   };
-  const writeResult = (value: { changed: boolean; changeSet?: BoardChangeSet; requestId?: string; nodes?: readonly BoardNode[]; assets?: readonly AssetRecord[]; deletedNodeIds?: readonly string[]; deletedAssetIds?: readonly string[]; connections?: readonly BoardConnection[]; deletedConnectionIds?: readonly string[] }) => ({
+  const writeResult = (value: { changed: boolean; changeSet?: BoardChangeSet; requestId?: string; nodes?: readonly BoardNode[]; assets?: readonly AssetRecord[]; deletedNodeIds?: readonly string[]; deletedAssetIds?: readonly string[]; connections?: readonly BoardConnection[]; deletedConnectionIds?: readonly string[]; replaced?: readonly ReplacedContent[] }) => ({
     changed: value.changed,
     nodes: value.nodes ?? [],
     ...(value.assets ? { assets: value.assets } : {}),
@@ -56,13 +57,23 @@ export function createBoardCapabilities(core: BoardCore, services: BoardCapabili
     ...(value.deletedAssetIds ? { deletedAssetIds: value.deletedAssetIds } : {}),
     ...(value.connections?.length ? { connections: value.connections } : {}),
     ...(value.deletedConnectionIds?.length ? { deletedConnectionIds: value.deletedConnectionIds } : {}),
+    ...(value.replaced?.length ? { replaced: value.replaced } : {}),
     revision: core.document.snapshot().revision,
     ...(value.changeSet ? { changeSet: value.changeSet } : {}),
     requestId: value.requestId,
   });
 
   const capabilities: BoardCapabilities = {
-    availability: { preview: Boolean(services.preview), capture: Boolean(services.capture), import: Boolean(services.import) },
+    availability: { preview: Boolean(services.preview), capture: Boolean(services.capture), import: Boolean(services.import), readText: Boolean(services.readText) },
+    nodeTypes: {
+      list: () => core.nodeTypes.list().map((definition) => definition.type),
+      describe: (type) => {
+        const definition = core.nodeTypes.get(type);
+        const textContent = resolveTextContent(type, definition);
+        if (!definition && !textContent) return undefined;
+        return { type, ...(textContent ? { textContent } : {}), ...(definition?.assetKinds ? { assetKinds: definition.assetKinds } : {}) };
+      },
+    },
     document: {
       snapshot: async (options = {}) => { aborted(options.signal); return core.document.snapshot(); },
       validate: async (input, options = {}) => { try { aborted(options.signal); return core.document.validate(input); } catch (error) { throw mapCoreError(error); } },
@@ -92,7 +103,10 @@ export function createBoardCapabilities(core: BoardCore, services: BoardCapabili
             prepared.forEach((item, index) => {
               aborted(options.signal);
               if (item.sourceToken !== undefined) assertLatestSourceRequest(core, item.sourceNodeId!, item.sourceToken);
-              if (item.asset) core.assets.upsert(item.asset);
+              if (item.asset) {
+                assertAssetKind(core, item.type, item.asset);
+                core.assets.upsert(item.asset);
+              }
               const { asset: _asset, sourceToken: _token, sourceNodeId: _nodeId, placement: _placement, ...nodeInput } = item as typeof item & { placement?: NodePlacement };
               const node = core.nodes.create(nodeInput) as BoardNode;
               nodes.push(node);
@@ -133,6 +147,12 @@ export function createBoardCapabilities(core: BoardCore, services: BoardCapabili
           const commit = (prepared: PreparedNodeUpdate[]) => {
             const tx = transact(options.label ?? "Update nodes", options, () => {
               const nodes: BoardNode[] = [];
+              const replaced: ReplacedContent[] = [];
+              const noteReplaced = (nodeId: string, before: Readonly<BoardNode>, after: BoardNode) => {
+                const from = before.assetRefs?.primary?.assetId;
+                const to = after.assetRefs?.primary?.assetId;
+                if (to && to !== from) replaced.push({ nodeId, ...(from ? { from } : {}), to });
+              };
               for (const item of prepared) {
                 aborted(options.signal);
                 if (item.kind === "source") {
@@ -141,17 +161,23 @@ export function createBoardCapabilities(core: BoardCore, services: BoardCapabili
                   if (!latest || invalidated.has(item.id) || !jsonEqual(sourceIdentity.get(item.id), readSourceIdentity(core, item.id))) {
                     throw new CapabilityError("TRANSACTION_CONFLICT", "Node or source changed while source import was pending", { nodeId: item.id });
                   }
+                  assertAssetKind(core, latest.type, item.imported.asset);
                   core.assets.upsert(item.imported.asset);
-                  nodes.push(core.nodes.update(item.id, importedUpdatePatch(item.raw, item.initial, latest, item.imported)) as BoardNode);
+                  const updated = core.nodes.update(item.id, importedUpdatePatch(item.raw, item.initial, latest, item.imported)) as BoardNode;
+                  noteReplaced(item.id, latest, updated);
+                  nodes.push(updated);
                 } else {
                   const patch = { ...item.patch };
+                  const latest = core.nodes.get(item.id);
                   if (item.asset) {
-                    const latest = core.nodes.get(item.id);
                     if (!latest) throw new CapabilityError("NODE_NOT_FOUND", `Node not found: ${item.id}`, { nodeId: item.id });
+                    assertAssetKind(core, latest.type, item.asset);
                     patch.assetRefs ??= { ...(latest.assetRefs ?? {}), primary: { assetId: item.asset.id, variant: "original" } };
                     core.assets.upsert(item.asset);
                   }
-                  nodes.push(core.nodes.update(item.id, patch) as BoardNode);
+                  const updated = core.nodes.update(item.id, patch) as BoardNode;
+                  if (latest && item.asset) noteReplaced(item.id, latest, updated);
+                  nodes.push(updated);
                 }
               }
               // Placement only for nodes whose patch does not set coordinates.
@@ -160,9 +186,9 @@ export function createBoardCapabilities(core: BoardCore, services: BoardCapabili
                 .map((item) => ({ id: item.id, placement: item.placement! }));
               const connections = input.connections ?? [];
               const created = near.length || connections.length ? finalizeBatch(core, { near, auto: [], connections, spacing: input.spacing }) : [];
-              return { nodes: nodes.map((node) => core.nodes.get(node.id) as BoardNode), connections: created };
+              return { nodes: nodes.map((node) => core.nodes.get(node.id) as BoardNode), connections: created, replaced };
             });
-            return writeResult({ ...tx, nodes: tx.result.nodes, connections: tx.result.connections, requestId: options.requestId });
+            return writeResult({ ...tx, nodes: tx.result.nodes, connections: tx.result.connections, replaced: tx.result.replaced, requestId: options.requestId });
           };
           if (!sourceIds.size) return commit(input.nodes.map(prepareDirectUpdate));
           const prepared = await Promise.all(input.nodes.map((item) => prepareWrite(core, services, item, options)));
@@ -201,6 +227,17 @@ export function createBoardCapabilities(core: BoardCore, services: BoardCapabili
       read: async (input = {}, options = {}) => { try { aborted(options.signal); const assets = core.assets.list().filter((asset) => (!input.ids || input.ids.includes(asset.id)) && (!input.kinds || input.kinds.includes(asset.kind))); const result = page(assets, input.limit, input.cursor); return { assets: result.out, page: result.page, revision: core.document.snapshot().revision, requestId: options.requestId }; } catch (error) { throw mapCoreError(error); } },
       upsert: async (input, options = {}) => { try { if (!input.assets.length) throw new CapabilityError("INVALID_INPUT", "assets must not be empty"); const tx = transact(options.label ?? "Upsert assets", options, () => input.assets.map((asset) => { aborted(options.signal); return core.assets.upsert(asset) as AssetRecord; })); return writeResult({ ...tx, assets: tx.result, requestId: options.requestId }); } catch (error) { throw mapCoreError(error); } },
       remove: async (input, options = {}) => { try { if (!input.assetIds.length) throw new CapabilityError("INVALID_INPUT", "assetIds must not be empty"); const tx = transact(options.label ?? "Remove assets", options, () => [...new Set(input.assetIds)].map((id) => { aborted(options.signal); core.assets.remove(id); return id; })); return writeResult({ ...tx, deletedAssetIds: tx.result, requestId: options.requestId }); } catch (error) { throw mapCoreError(error); } },
+      readText: async (input, options = {}) => {
+        try {
+          aborted(options.signal);
+          if (!services.readText) throw new CapabilityUnavailableError("readText");
+          if (!core.assets.get(input.assetId)) throw new AssetUnavailableError(input.assetId);
+          const text = await services.readText({ assetId: input.assetId }, options);
+          aborted(options.signal);
+          if (typeof text !== "string") throw new CapabilityError("INTERNAL_ERROR", `readText returned no text for asset ${input.assetId}`, { assetId: input.assetId });
+          return { assetId: input.assetId, text, revision: core.document.snapshot().revision, requestId: options.requestId };
+        } catch (error) { throw mapCoreError(error); }
+      },
     },
     selection: {
       get: async (options = {}) => { aborted(options.signal); return core.selection.get(); },
@@ -465,9 +502,44 @@ function importedUpdatePatch(
 
   if (nodeFieldChanged(initial, latest, "fit")) delete patch.fit;
   else patch.fit = raw.patch.fit ?? imported.fit ?? "contain";
+  Object.assign(patch, replacedContentSize(raw, initial, latest, imported));
   // Preview refs produced for the previous source must not follow the new one.
   patch.assetRefs = assetRefs;
   return patch;
+}
+
+/**
+ * Size after replacing a node's content (ADR 0021): keep the top-left corner
+ * and the width, let the height follow the new asset's aspect ratio. A single
+ * requested side keeps the ratio too; both sides, or a size the user changed
+ * while the import was pending, are left alone.
+ */
+function replacedContentSize(
+  raw: UpdateNodeInput,
+  initial: Readonly<BoardNode>,
+  latest: Readonly<BoardNode>,
+  imported: ImportedAsset,
+): { width?: number; height?: number } {
+  const { width: iw, height: ih } = imported;
+  if (!iw || !ih || iw <= 0 || ih <= 0) return {};
+  if (nodeFieldChanged(initial, latest, "width") || nodeFieldChanged(initial, latest, "height")) return {};
+  const width = raw.patch.width;
+  const height = raw.patch.height;
+  if (width !== undefined && height !== undefined) return {};
+  if (height !== undefined) return { width: Math.max(1, Math.round((height * iw) / ih)) };
+  const base = width ?? latest.width;
+  return { height: Math.max(1, Math.round((base * ih) / iw)) };
+}
+
+/** Rejects content whose asset kind the node type does not accept (ADR 0021). */
+function assertAssetKind(core: BoardCore, nodeType: string, asset: Readonly<AssetRecord>): void {
+  const accepted = core.nodeTypes.get(nodeType)?.assetKinds;
+  if (!accepted || accepted.includes(asset.kind)) return;
+  throw new CapabilityError(
+    "INVALID_INPUT",
+    `A ${nodeType} node takes ${accepted.join(" or ")} content, not ${asset.kind}; create a new node for this file instead`,
+    { nodeType, assetKind: asset.kind, accepted: [...accepted] },
+  );
 }
 
 function withoutKeys(

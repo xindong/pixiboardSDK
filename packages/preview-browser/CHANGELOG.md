@@ -1,5 +1,11 @@
 # @pixi-board/preview-browser
 
+## 0.0.1-alpha.4
+
+### Patch Changes
+
+- @pixi-board/core@0.1.0-alpha.11
+
 ## 0.0.1-alpha.3
 
 ### Patch Changes

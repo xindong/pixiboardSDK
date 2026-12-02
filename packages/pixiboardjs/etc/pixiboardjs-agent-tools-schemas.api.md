@@ -5,6 +5,9 @@
 ```ts
 
 // @public (undocumented)
+export const CANVAS_READ_TYPES: readonly ["overview", "map", "nodes", "assets", "preview"];
+
+// @public (undocumented)
 export const canvasReadSchema: {
     oneOf: {
         description?: string | undefined;
@@ -16,8 +19,25 @@ export const canvasReadSchema: {
 };
 
 // @public (undocumented)
+export type CanvasReadType = (typeof CANVAS_READ_TYPES)[number];
+
+// @public (undocumented)
 export type CanvasSchemaOptions = {
     nodeTypes?: readonly string[];
+    reads?: readonly CanvasReadType[];
+    sources?: CanvasSourceOptions;
+};
+
+// @public
+export type CanvasSourceOption = boolean | {
+    description?: string;
+};
+
+// @public (undocumented)
+export type CanvasSourceOptions = {
+    content?: boolean;
+    url?: CanvasSourceOption;
+    file?: CanvasSourceOption;
 };
 
 // @public (undocumented)

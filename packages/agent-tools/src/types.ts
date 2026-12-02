@@ -1,7 +1,10 @@
 import type { AssetImportSource, BoardCapabilities, JsonValue, RequestOptions } from "@pixi-board/capabilities";
 import type { AssetRef, ContentFit, LayoutSide } from "@pixi-board/core";
+import type { CanvasTextLocale, MapRect } from "./map.ts";
+import type { CanvasReadType, CanvasSourceOptions } from "./schemas.ts";
 export type CanvasReadInput =
   | { type: "overview" }
+  | { type: "map"; focus?: string[]; area?: MapRect; budget?: number }
   | { type: "nodes"; ids?: string[]; types?: string[]; limit?: number; cursor?: string; fields?: string[] }
   | { type: "assets"; ids?: string[]; kinds?: string[]; limit?: number; cursor?: string; fields?: string[] }
   | { type: "preview"; id: string; maxWidth?: number; maxHeight?: number; frameNumber?: number; fps?: number };
@@ -39,7 +42,9 @@ export type AgentNodeCreate = {
   fit?: ContentFit;
   props?: JsonValue;
 };
-export type AgentNodeUpdate = Omit<AgentNodeCreate, "type"> & { id: string };
+/** Replace old with new in a node's text (ADR 0021). */
+export type AgentTextEdit = { old: string; new: string; replaceAll?: boolean };
+export type AgentNodeUpdate = Omit<AgentNodeCreate, "type"> & { id: string; edits?: AgentTextEdit[] };
 export type AgentToolError = { code: string; name: string; message: string; retryable: boolean; requestId?: string; details?: Record<string, unknown> };
 export type AgentToolResponse<T> = { ok: true; data: T } | { ok: false; error: AgentToolError };
 export type AgentCallOptions = RequestOptions & { origin?: string };
@@ -48,6 +53,12 @@ export type AgentToolsOptions = {
   nodeTypes?: readonly string[];
   /** Auto-place created nodes given without x and y. Default true (ADR 0018). */
   autoPlace?: boolean;
+  /** Read types this host serves; others are left out of the schema and rejected. Default: all (ADR 0021). */
+  reads?: readonly CanvasReadType[];
+  /** Import sources this host accepts, and what a file path means. Default: content, url and file (ADR 0021). */
+  sources?: CanvasSourceOptions;
+  /** Language of the text map labels. Default "en". */
+  locale?: CanvasTextLocale;
 };
 export type AgentTools = { schemas: Record<"canvas.read" | "canvas.write", Record<string, unknown>>; call(name: "canvas.read" | "canvas.write", input: unknown, options?: AgentCallOptions): Promise<AgentToolResponse<unknown>> };
 export type CompactNode = { id: string; ref?: string; type: string; name?: string; position?: { x: number; y: number }; size?: { width: number; height: number }; rotation?: number; zIndex?: number; fit?: ContentFit; assetRefs?: Record<string, AssetRef>; props?: JsonValue };
@@ -66,6 +77,8 @@ export type CanvasOverview = {
   truncated?: string;
   requestId?: string;
 };
+/** Text map of the board (ADR 0021). */
+export type CanvasMapOutput = { type: "map"; revision: number; map: string; complete: boolean; requestId?: string };
 export type CanvasOutput = {
   type: string;
   revision: number;
@@ -77,6 +90,8 @@ export type CanvasOutput = {
   deletedConnectionIds?: string[];
   /** Problems worth a look, e.g. a node placed on top of another. */
   warnings?: string[];
+  /** Nodes whose content was replaced: the asset before and after (ADR 0021). */
+  replaced?: Array<{ id: string; from?: string; to: string }>;
   page?: { hasMore: boolean; nextCursor?: string };
   preview?: { nodeId: string; dataUrl: string; mimeType: string; width?: number; height?: number; revision: number; requestId?: string };
   content?: Array<{ type: "image"; dataUrl: string; mimeType: string }>;

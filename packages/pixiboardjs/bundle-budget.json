@@ -6,7 +6,7 @@
     "dist/types.js": 10000,
     "dist/core.js": 10000,
     "dist/capabilities.js": 10000,
-    "dist/agent-tools.js": 20000,
+    "dist/agent-tools.js": 40000,
     "dist/agent-tools-schemas.js": 10000,
     "dist/plugin.js": 10000,
     "dist/chunk-*.js": 250000

@@ -20,6 +20,7 @@
     "@pixi-board/preview-browser": "0.0.0"
   },
   "changesets": [
+    "agent-context-content-replace",
     "agent-write-placement",
     "bright-trees-smile",
     "browser-persistence-concurrent-variants",

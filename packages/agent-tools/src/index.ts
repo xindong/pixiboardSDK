@@ -1,43 +1,54 @@
 import { CapabilityError, isCapabilityError, type BoardCapabilities } from "@pixi-board/capabilities";
-import { placeGroup, rectsBounds, rectsOverlap, type LayoutSide } from "@pixi-board/core";
-import { createCanvasSchemas } from "./schemas.ts";
-import type { AgentCallOptions, AgentNear, AgentTools, AgentToolsOptions, CanvasOutput, CanvasOverview, CanvasReadInput, CanvasWriteInput, CompactAsset, CompactConnection, CompactNode } from "./types.ts";
+import { placeGroup, rectsBounds, rectsOverlap, type LayoutSide, type NodeTextContent } from "@pixi-board/core";
+import { CANVAS_READ_TYPES, createCanvasSchemas, type CanvasReadType, type CanvasSourceOptions } from "./schemas.ts";
+import { formatCanvasMap, nodeMapLabel, selectMapNodes, type CanvasTextLocale } from "./map.ts";
+import type { AgentCallOptions, AgentNear, AgentTextEdit, AgentTools, AgentToolsOptions, CanvasMapOutput, CanvasOutput, CanvasOverview, CanvasReadInput, CanvasWriteInput, CompactAsset, CompactConnection, CompactNode } from "./types.ts";
 import type { AssetImportSource, AssetRecord, BoardConnection, BoardNode, CreateNodeInput, JsonValue, NodePlacement, UpdateNodeInput } from "@pixi-board/capabilities";
 export * from "./types.ts";
 export * from "./schemas.ts";
+export * from "./map.ts";
 
 /**
- * Agent tools over BoardCapabilities (ADR 0012, ADR 0018): one call can
- * create nodes, place them and connect them; the result reports final
+ * Agent tools over BoardCapabilities (ADR 0012, ADR 0018, ADR 0021): one call
+ * can create nodes, place them and connect them; the result reports final
  * geometry and warnings so the agent rarely needs to read back. A call is
  * all-or-nothing, and errors name the offending path.
  */
 export function createPixiBoardAgentTools(capabilities: BoardCapabilities, options: AgentToolsOptions = {}): AgentTools {
-  const settings = { autoPlace: options.autoPlace !== false, nodeTypes: options.nodeTypes };
-  return { schemas: createCanvasSchemas({ nodeTypes: options.nodeTypes }), async call(name, raw, callOptions = {}) {
+  const settings: Settings = {
+    autoPlace: options.autoPlace !== false,
+    nodeTypes: options.nodeTypes,
+    reads: options.reads ?? CANVAS_READ_TYPES,
+    sources: options.sources ?? {},
+    locale: options.locale ?? "en",
+  };
+  return { schemas: createCanvasSchemas({ nodeTypes: options.nodeTypes, reads: options.reads, sources: options.sources }), async call(name, raw, callOptions = {}) {
     const requestId = callOptions.requestId;
     try {
-      if (name === "canvas.read") return { ok: true, data: await read(capabilities, validateRead(raw), callOptions) };
+      if (name === "canvas.read") return { ok: true, data: await read(capabilities, validateRead(raw, settings.reads), callOptions, settings) };
       if (name === "canvas.write") return { ok: true, data: await write(capabilities, validateWrite(raw), callOptions, settings) };
       throw new CapabilityError("INVALID_INPUT", `Unknown tool: ${name}`);
     } catch (error) { const e = isCapabilityError(error) ? error : new CapabilityError("INTERNAL_ERROR", error instanceof Error ? error.message : String(error)); return { ok: false, error: { code: e.code, name: e.name, message: e.message, retryable: e.code === "ABORTED" || e.code === "TRANSACTION_CONFLICT", requestId, details: e.details ? { ...e.details } : undefined } }; }
   } };
 }
 
-const invalid = (path: string, message: string) => new CapabilityError("INVALID_INPUT", `${path}: ${message}`, { path });
+type Settings = {
+  autoPlace: boolean;
+  nodeTypes?: readonly string[];
+  reads: readonly CanvasReadType[];
+  sources: CanvasSourceOptions;
+  locale: CanvasTextLocale;
+};
+
+const invalid = (path: string, message: string, details: Record<string, unknown> = {}) => new CapabilityError("INVALID_INPUT", `${path}: ${message}`, { path, ...details });
 const SIDES: readonly LayoutSide[] = ["right", "left", "below", "above"];
 const isRecord = (value: unknown): value is Record<string, JsonValue> => !!value && typeof value === "object" && !Array.isArray(value);
 const compactConnection = (edge: BoardConnection): CompactConnection => ({ id: edge.id, from: edge.source, to: edge.target });
-function nodeLabel(node: BoardNode): string | undefined {
-  if (node.name) return node.name;
-  const props = isRecord(node.props) ? node.props : {};
-  if (typeof props.name === "string" && props.name) return props.name;
-  if (typeof props.text === "string" && props.text) return props.text.slice(0, 24);
-  return undefined;
-}
+const textContentOf = (c: BoardCapabilities) => (type: string): NodeTextContent | undefined => c.nodeTypes.describe(type)?.textContent;
 
-async function read(c: BoardCapabilities, input: CanvasReadInput, options: AgentCallOptions): Promise<CanvasOutput | CanvasOverview> {
+async function read(c: BoardCapabilities, input: CanvasReadInput, options: AgentCallOptions, settings: Settings): Promise<CanvasOutput | CanvasOverview | CanvasMapOutput> {
   if (input.type === "overview") return overview(c, options);
+  if (input.type === "map") return map(c, input, options, settings);
   if (input.type === "nodes") {
     const r = await c.nodes.read({ filter: { ids: input.ids, types: input.types }, limit: input.limit, cursor: input.cursor }, options);
     const related = await c.connections.read({ nodeIds: r.nodes.map((node) => node.id) }, options);
@@ -45,6 +56,19 @@ async function read(c: BoardCapabilities, input: CanvasReadInput, options: Agent
   }
   if (input.type === "assets") { const r = await c.assets.read({ ids: input.ids, kinds: input.kinds, limit: input.limit, cursor: input.cursor }, options); return { type: "assets", assets: r.assets.map((a) => project(a, input.fields)), page: r.page, revision: r.revision, requestId: options.requestId }; }
   const r = await c.preview.get({ nodeId: input.id, maxWidth: input.maxWidth, maxHeight: input.maxHeight, frameNumber: input.frameNumber, fps: input.fps }, options); return { type: "preview", preview: r, content: [{ type: "image", dataUrl: r.dataUrl, mimeType: r.mimeType }], revision: r.revision, requestId: options.requestId };
+}
+
+async function map(c: BoardCapabilities, input: Extract<CanvasReadInput, { type: "map" }>, options: AgentCallOptions, settings: Settings): Promise<CanvasMapOutput> {
+  const doc = await c.document.snapshot(options);
+  const { connections } = await c.connections.read({}, options);
+  const known = new Set(doc.nodes.map((node) => node.id));
+  (input.focus ?? []).forEach((id, i) => { if (!known.has(id)) throw new CapabilityError("NODE_NOT_FOUND", `focus[${i}]: node not found: ${id}`, { path: `focus[${i}]`, nodeId: id }); });
+  const picked = selectMapNodes({ nodes: doc.nodes, connections, focus: input.focus, area: input.area });
+  const result = formatCanvasMap({
+    revision: doc.revision, nodes: doc.nodes, connections, listed: picked.nodes, scope: picked.scope,
+    budget: input.budget, locale: settings.locale, textContent: textContentOf(c),
+  });
+  return { type: "map", revision: doc.revision, map: result.text, complete: result.complete, requestId: options.requestId };
 }
 
 const OVERVIEW_LIMIT = 200;
@@ -56,6 +80,7 @@ async function overview(c: BoardCapabilities, options: AgentCallOptions): Promis
   const rects = doc.nodes.filter((node) => node.visible !== false).map((node) => ({ x: node.x, y: node.y, width: node.width, height: node.height }));
   const box = rectsBounds(rects);
   const round = (value: number) => Math.round(value);
+  const textContent = textContentOf(c);
   return {
     type: "overview",
     revision: doc.revision,
@@ -64,7 +89,7 @@ async function overview(c: BoardCapabilities, options: AgentCallOptions): Promis
     ...(box ? { bounds: { x: round(box.x), y: round(box.y), width: round(box.width), height: round(box.height) } } : {}),
     nextFreeSpot: placeGroup({ width: 320, height: 240 }, undefined, rects),
     nodes: doc.nodes.slice(0, OVERVIEW_LIMIT).map((node) => {
-      const name = nodeLabel(node);
+      const name = nodeMapLabel(node, textContent);
       return { id: node.id, type: node.type, ...(name ? { name } : {}), x: round(node.x), y: round(node.y), width: round(node.width), height: round(node.height) };
     }),
     connections: connections.map(compactConnection),
@@ -73,12 +98,11 @@ async function overview(c: BoardCapabilities, options: AgentCallOptions): Promis
   };
 }
 
-type Settings = { autoPlace: boolean; nodeTypes?: readonly string[] };
-
 async function write(c: BoardCapabilities, input: CanvasWriteInput, options: AgentCallOptions, settings: Settings): Promise<CanvasOutput> {
   const writeOptions = { ...options, origin: options.origin ?? "agent:canvas" };
   const doc = await c.document.snapshot(options);
   const existing = new Map(doc.nodes.map((node) => [node.id, node]));
+  const textContent = textContentOf(c);
 
   if (input.type === "delete") {
     const nodeIds = input.nodeIds ?? [];
@@ -113,6 +137,8 @@ async function write(c: BoardCapabilities, input: CanvasWriteInput, options: Age
     if (typeof ref !== "string" || !ref || refs.has(ref)) throw invalid(`${path}.ref`, "must be a non-empty string, unique within the call");
     refs.set(ref, id);
   };
+  const sourceFor = (path: string, explicit: AssetImportSource | undefined, content: string | undefined, filePath: string | undefined, fields: SourceFields) =>
+    checkSource(agentSource(explicit, content, filePath, fields), settings.sources, path);
 
   let nodes: Array<CreateNodeInput | UpdateNodeInput>;
   if (input.type === "create") {
@@ -129,31 +155,40 @@ async function write(c: BoardCapabilities, input: CanvasWriteInput, options: Age
       const placement = near === undefined ? undefined : toPlacement(near, `${path}.near`);
       if (placement && (rest.x !== undefined || rest.y !== undefined)) throw invalid(path, "give near or x / y, not both");
       const base = { ...rest, ...(id !== undefined ? { id } : {}), ...(placement ? { placement } : {}) };
-      // Text: content is the text itself, not a file to import.
-      if (node.type === "text" && content !== undefined && source === undefined && filePath === undefined) {
-        return { ...base, props: { ...(isRecord(rest.props) ? rest.props : {}), text: content } } as CreateNodeInput;
+      // Types whose text is a prop: content is the text itself, not a file to import.
+      const declared = textContent(node.type);
+      if (declared?.source === "prop" && content !== undefined && source === undefined && filePath === undefined) {
+        return { ...base, props: { ...(isRecord(rest.props) ? rest.props : {}), [declared.key]: content } } as CreateNodeInput;
       }
       if (source === undefined && content === undefined && filePath === undefined) return base as CreateNodeInput;
-      return { ...base, source: agentSource(source, content, filePath, { fileName, mimeType, relativePath, rootPath, baseUrl }) } as CreateNodeInput;
+      return { ...base, source: sourceFor(path, source, content, filePath, { fileName, mimeType, relativePath, rootPath, baseUrl }) } as CreateNodeInput;
     });
   } else {
-    nodes = (input.nodes ?? []).map((node, i): UpdateNodeInput => {
+    nodes = [];
+    for (const [i, node] of (input.nodes ?? []).entries()) {
       const path = `nodes[${i}]`;
       rejectUnknown(node as Record<string, unknown>, UPDATE_KEYS, path);
       const current = existing.get(node.id);
       if (!current) throw new CapabilityError("NODE_NOT_FOUND", `${path}.id: node not found: ${String(node.id)}`, { path: `${path}.id`, nodeId: node.id });
-      const { id, ref, near, content, path: filePath, source, fileName, mimeType, relativePath, rootPath, baseUrl, ...patch } = node;
+      const { id, ref, near, content, path: filePath, source, fileName, mimeType, relativePath, rootPath, baseUrl, edits, ...patch } = node;
       registerRef(ref, id, path);
       const placement = near === undefined ? undefined : toPlacement(near, `${path}.near`);
       if (placement && (patch.x !== undefined || patch.y !== undefined)) throw invalid(path, "give near or x / y, not both");
       const extra = placement ? { placement } : {};
-      if (current.type === "text" && content !== undefined && source === undefined && filePath === undefined) {
-        const props = { ...(isRecord(current.props) ? current.props : {}), ...(isRecord(patch.props) ? patch.props : {}), text: content };
-        return { id, patch: { ...patch, props }, ...extra } as UpdateNodeInput;
+      const declared = textContent(current.type);
+      if (edits !== undefined) {
+        if (content !== undefined || source !== undefined || filePath !== undefined) throw invalid(`${path}.edits`, "edits cannot be combined with content, source or path");
+        nodes.push(await editedUpdate(c, current, declared, edits, patch, extra, path, options));
+        continue;
       }
-      if (content === undefined && filePath === undefined && source === undefined) return { id, patch, ...extra } as UpdateNodeInput;
-      return { id, patch, source: agentSource(source, content, filePath, { fileName, mimeType, relativePath, rootPath, baseUrl }), ...extra } as UpdateNodeInput;
-    });
+      if (declared?.source === "prop" && content !== undefined && source === undefined && filePath === undefined) {
+        const props = { ...(isRecord(current.props) ? current.props : {}), ...(isRecord(patch.props) ? patch.props : {}), [declared.key]: content };
+        nodes.push({ id, patch: { ...patch, props }, ...extra } as UpdateNodeInput);
+        continue;
+      }
+      if (content === undefined && filePath === undefined && source === undefined) { nodes.push({ id, patch, ...extra } as UpdateNodeInput); continue; }
+      nodes.push({ id, patch, source: sourceFor(path, source, content, filePath, { fileName, mimeType, relativePath, rootPath, baseUrl }), ...extra } as UpdateNodeInput);
+    }
   }
   const connections = (input.connections ?? []).map((link, i) => {
     const path = `connections[${i}]`;
@@ -172,19 +207,94 @@ async function write(c: BoardCapabilities, input: CanvasWriteInput, options: Age
 
   const refOf = new Map([...refs].map(([ref, id]) => [id, ref]));
   const written = result.nodes.map((node) => ({ ...compact(node, ["position", "size"]), ...(refOf.has(node.id) ? { ref: refOf.get(node.id) } : {}) }));
-  const warnings = await overlapWarnings(c, result.nodes, options);
+  const warnings = await overlapWarnings(c, result.nodes, options, textContent);
   return {
     type: input.type,
     nodes: written,
     ...(result.connections?.length ? { connections: result.connections.map(compactConnection) } : {}),
+    ...(result.replaced?.length ? { replaced: result.replaced.map((item) => ({ id: item.nodeId, ...(item.from ? { from: item.from } : {}), to: item.to })) } : {}),
     ...(warnings.length ? { warnings } : {}),
     revision: result.revision,
     requestId: options.requestId,
   };
 }
 
+/**
+ * Text edits (ADR 0021): applied to the text where the node type keeps it.
+ * A prop is patched in place; an asset body is read through the host and
+ * written back as new content, so the node keeps its id, place and links.
+ */
+async function editedUpdate(
+  c: BoardCapabilities,
+  current: BoardNode,
+  declared: NodeTextContent | undefined,
+  edits: unknown,
+  patch: Record<string, unknown>,
+  extra: { placement?: NodePlacement },
+  path: string,
+  options: AgentCallOptions,
+): Promise<UpdateNodeInput> {
+  if (!declared) throw invalid(`${path}.edits`, `a ${current.type} node has no editable text`, { nodeType: current.type });
+  if (declared.source === "prop") {
+    const props = isRecord(current.props) ? current.props : {};
+    const before = typeof props[declared.key] === "string" ? (props[declared.key] as string) : "";
+    const text = applyEdits(before, edits, `${path}.edits`);
+    return { id: current.id, patch: { ...patch, props: { ...props, ...(isRecord(patch.props) ? patch.props : {}), [declared.key]: text } }, ...extra } as UpdateNodeInput;
+  }
+  const assetId = current.assetRefs?.primary?.assetId;
+  if (!assetId) throw invalid(`${path}.edits`, `node ${current.id} has no file to edit`, { nodeId: current.id });
+  if (!c.availability.readText) throw new CapabilityError("CAPABILITY_UNAVAILABLE", `${path}.edits: this host cannot read file text; replace the whole text with content instead`, { path: `${path}.edits`, capability: "readText" });
+  const { text: before } = await c.assets.readText({ assetId }, options);
+  const text = applyEdits(before, edits, `${path}.edits`);
+  const asset = (await c.assets.read({ ids: [assetId] }, options)).assets[0];
+  const meta = isRecord(asset?.metadata) ? asset.metadata : {};
+  const mimeType = stringField(asset?.mimeType) ?? stringField(meta.mimeType);
+  const fileName = stringField(asset?.name) ?? stringField(asset?.fileName) ?? stringField(meta.fileName);
+  return {
+    id: current.id,
+    patch,
+    source: { type: "content", content: text, ...(fileName ? { fileName } : {}), ...(mimeType ? { mimeType } : {}) },
+    ...extra,
+  } as UpdateNodeInput;
+}
+
+const stringField = (value: unknown) => (typeof value === "string" && value ? value : undefined);
+
+/** Applies edits in order; each old must appear exactly once unless replaceAll. */
+export function applyEdits(text: string, edits: unknown, path = "edits"): string {
+  if (!Array.isArray(edits) || !edits.length) throw invalid(path, "must be a non-empty array of {old, new, replaceAll?}");
+  let out = text;
+  edits.forEach((edit: unknown, i) => {
+    const at = `${path}[${i}]`;
+    if (!isRecord(edit)) throw invalid(at, "must be {old, new, replaceAll?}");
+    rejectUnknown(edit, ["old", "new", "replaceAll"], at);
+    const { old, new: next, replaceAll } = edit as unknown as AgentTextEdit;
+    if (typeof old !== "string" || !old) throw invalid(`${at}.old`, "must be a non-empty string");
+    if (typeof next !== "string") throw invalid(`${at}.new`, "must be a string");
+    if (replaceAll !== undefined && typeof replaceAll !== "boolean") throw invalid(`${at}.replaceAll`, "must be a boolean");
+    const count = out.split(old).length - 1;
+    if (count === 0) throw invalid(`${at}.old`, "text not found", { occurrences: 0, ...nearestSnippet(out, old) });
+    if (count > 1 && !replaceAll) throw invalid(`${at}.old`, `found ${count} times; include more surrounding text to make it unique, or set replaceAll`, { occurrences: count });
+    out = replaceAll ? out.split(old).join(next) : out.replace(old, () => next);
+  });
+  return out;
+}
+
+/** Where the text most likely is: the longest leading part of old that occurs, with some context. */
+function nearestSnippet(text: string, old: string): { nearest?: string } {
+  const head = old.split("\n")[0]!.trim();
+  const min = Math.min(4, head.length);
+  let length = head.length;
+  while (length >= min && length > 0) {
+    const index = text.indexOf(head.slice(0, length));
+    if (index >= 0) return { nearest: text.slice(Math.max(0, index - 40), index + length + 80) };
+    length = length === min ? 0 : Math.max(min, Math.floor(length * 0.7));
+  }
+  return {};
+}
+
 /** Overlaps between written nodes and any other visible node, so the agent does not need to read back. */
-async function overlapWarnings(c: BoardCapabilities, written: readonly BoardNode[], options: AgentCallOptions): Promise<string[]> {
+async function overlapWarnings(c: BoardCapabilities, written: readonly BoardNode[], options: AgentCallOptions, textContent: (type: string) => NodeTextContent | undefined): Promise<string[]> {
   if (!written.length) return [];
   const doc = await c.document.snapshot(options);
   const visible = doc.nodes.filter((node) => node.visible !== false);
@@ -196,25 +306,15 @@ async function overlapWarnings(c: BoardCapabilities, written: readonly BoardNode
       const key = [node.id, other.id].sort().join("|");
       if (seen.has(key) || !rectsOverlap(node, other)) continue;
       seen.add(key);
-      const name = (n: BoardNode) => { const label = nodeLabel(n); return label ? `${n.id} (${label})` : n.id; };
+      const name = (n: BoardNode) => { const label = nodeMapLabel(n, textContent); return label ? `${n.id} (${label})` : n.id; };
       warnings.push(`Node ${name(node)} overlaps ${name(other)}. Omit x and y to auto-place, or use near.`);
     }
   }
   return warnings;
 }
 
-function agentSource(
-  explicit: AssetImportSource | undefined,
-  content: string | undefined,
-  path: string | undefined,
-  fields: {
-    fileName?: string;
-    mimeType?: string;
-    relativePath?: string;
-    rootPath?: string;
-    baseUrl?: string;
-  },
-): AssetImportSource {
+type SourceFields = { fileName?: string; mimeType?: string; relativePath?: string; rootPath?: string; baseUrl?: string };
+function agentSource(explicit: AssetImportSource | undefined, content: string | undefined, path: string | undefined, fields: SourceFields): AssetImportSource {
   if (explicit) return explicit;
   const shared = {
     ...(fields.fileName ? { fileName: fields.fileName } : {}),
@@ -226,6 +326,18 @@ function agentSource(
   if (path !== undefined) return { type: "file", path, ...shared, ...(fields.rootPath ? { rootPath: fields.rootPath } : {}) };
   throw new CapabilityError("INVALID_INPUT", "source must be content, file, or url");
 }
+
+/** Rejects a source kind the host did not declare (ADR 0021). */
+function checkSource(source: AssetImportSource, sources: CanvasSourceOptions, path: string): AssetImportSource {
+  const allowed = { content: sources.content !== false, url: sources.url !== false, file: sources.file !== false };
+  if (!isRecord(source) || !(source.type in allowed)) throw invalid(`${path}.source.type`, 'must be "content", "url" or "file"');
+  if (!allowed[source.type]) {
+    const available = (Object.keys(allowed) as Array<keyof typeof allowed>).filter((key) => allowed[key]);
+    throw invalid(`${path}.source.type`, `"${source.type}" is not supported here (supported: ${available.join(", ") || "none"})`, { available });
+  }
+  return source;
+}
+
 function compact(node: BoardNode, fields?: string[]): CompactNode {
   const out: CompactNode = { id: node.id, type: node.type, ...(node.name === undefined ? {} : { name: node.name }) };
   if (!fields?.length || fields.includes("position")) out.position = { x: node.x, y: node.y };
@@ -241,8 +353,28 @@ function project(value: AssetRecord, fields?: string[]): CompactAsset { if (!fie
 
 const NODE_KEYS = ["name", "content", "path", "source", "fileName", "mimeType", "relativePath", "rootPath", "baseUrl", "x", "y", "width", "height", "rotation", "zIndex", "locked", "visible", "fit", "props", "ref", "near"];
 const CREATE_KEYS = ["id", "type", ...NODE_KEYS];
-const UPDATE_KEYS = ["id", ...NODE_KEYS];
-function validateRead(value: unknown): CanvasReadInput { if (!value || typeof value !== "object" || Array.isArray(value)) throw new CapabilityError("INVALID_INPUT", "canvas.read input must be an object"); const v = value as Record<string, unknown>; if (!["overview", "nodes", "assets", "preview"].includes(v.type as string)) throw invalid("type", 'must be "overview", "nodes", "assets" or "preview"'); const allowed = v.type === "overview" ? ["type"] : v.type === "nodes" ? ["type","ids","types","limit","cursor","fields"] : v.type === "assets" ? ["type","ids","kinds","limit","cursor","fields"] : ["type","id","maxWidth","maxHeight","frameNumber","fps"]; rejectUnknown(v, allowed); if (v.type === "preview" && typeof v.id !== "string") throw invalid("id", "preview requires a node id"); if (v.limit !== undefined && (!Number.isInteger(v.limit) || Number(v.limit) < 1 || Number(v.limit) > 200)) throw invalid("limit", "must be between 1 and 200"); return v as unknown as CanvasReadInput; }
+const UPDATE_KEYS = ["id", ...NODE_KEYS, "edits"];
+const READ_KEYS: Record<CanvasReadType, string[]> = {
+  overview: ["type"],
+  map: ["type", "focus", "area", "budget"],
+  nodes: ["type", "ids", "types", "limit", "cursor", "fields"],
+  assets: ["type", "ids", "kinds", "limit", "cursor", "fields"],
+  preview: ["type", "id", "maxWidth", "maxHeight", "frameNumber", "fps"],
+};
+function validateRead(value: unknown, reads: readonly CanvasReadType[]): CanvasReadInput {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new CapabilityError("INVALID_INPUT", "canvas.read input must be an object");
+  const v = value as Record<string, unknown>;
+  if (!reads.includes(v.type as CanvasReadType)) throw invalid("type", `must be one of ${reads.map((type) => `"${type}"`).join(", ")}`, { available: [...reads] });
+  rejectUnknown(v, READ_KEYS[v.type as CanvasReadType]);
+  if (v.type === "preview" && typeof v.id !== "string") throw invalid("id", "preview requires a node id");
+  if (v.limit !== undefined && (!Number.isInteger(v.limit) || Number(v.limit) < 1 || Number(v.limit) > 200)) throw invalid("limit", "must be between 1 and 200");
+  if (v.type === "map") {
+    if (v.focus !== undefined && (!Array.isArray(v.focus) || v.focus.some((id) => typeof id !== "string"))) throw invalid("focus", "must be an array of node ids");
+    if (v.area !== undefined && (!isRecord(v.area) || ["x", "y", "width", "height"].some((key) => typeof (v.area as Record<string, unknown>)[key] !== "number"))) throw invalid("area", "must be {x, y, width, height}");
+    if (v.budget !== undefined && (!Number.isInteger(v.budget) || Number(v.budget) < 500 || Number(v.budget) > 32000)) throw invalid("budget", "must be an integer between 500 and 32000");
+  }
+  return v as unknown as CanvasReadInput;
+}
 function validateWrite(value: unknown): CanvasWriteInput {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new CapabilityError("INVALID_INPUT", "canvas.write input must be an object");
   const v = value as Record<string, unknown>;

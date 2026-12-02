@@ -44,6 +44,7 @@
 - [adr/0018-agent-write-placement-and-results.md](adr/0018-agent-write-placement-and-results.md)
 - [adr/0019-move-sessions-and-snapping.md](adr/0019-move-sessions-and-snapping.md)
 - [adr/0020-motion-preference.md](adr/0020-motion-preference.md)
+- [adr/0021-canvas-map-and-content-replace.md](adr/0021-canvas-map-and-content-replace.md)
 
 ## 完成定义
 
