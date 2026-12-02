@@ -194,7 +194,23 @@ export type NodeTypeDefinition<Props extends JsonValue = JsonValue> = {
    * should follow. Return undefined to keep the caller's defaults.
    */
   autoSize?(props: Props, input: { width?: number }): { width: number; height: number } | undefined;
+  /**
+   * Where this type's editable text lives (ADR 0021): a string prop, or the
+   * text body of the node's primary asset. Generic tools (canvas map
+   * summaries, Agent context, text `edits`) rely on it instead of type names.
+   */
+  textContent?: NodeTextContent;
+  /**
+   * Asset kinds this type accepts as its primary content (ADR 0021). When set,
+   * replacing the node's content with an asset of another kind is rejected.
+   */
+  assetKinds?: readonly string[];
 };
+
+/** Where a node type keeps its editable text (ADR 0021). */
+export type NodeTextContent =
+  | { source: "prop"; key: string }
+  | { source: "asset"; role?: "primary" };
 
 export type ChangeOrigin =
   | "api"

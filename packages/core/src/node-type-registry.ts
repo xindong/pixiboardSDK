@@ -3,6 +3,7 @@ import { assertJsonValue, cloneValue, deepFreeze } from "./json";
 import type {
   BoardNode,
   JsonValue,
+  NodeTextContent,
   NodeTypeDefinition,
   WorldBounds,
 } from "./types";
@@ -135,6 +136,40 @@ function assertDefinition<Props extends JsonValue>(definition: NodeTypeDefinitio
     assertJsonValue(definition.defaults, `${definition.type}.defaults`);
   }
   assertResizePolicy(definition);
+  assertContentDeclarations(definition);
+}
+
+function assertContentDeclarations<Props extends JsonValue>(definition: NodeTypeDefinition<Props>): void {
+  const text = definition.textContent;
+  if (text !== undefined) {
+    const valid =
+      (text.source === "prop" && typeof text.key === "string" && text.key.trim() !== "") ||
+      (text.source === "asset" && (text.role === undefined || text.role === "primary"));
+    if (!valid) {
+      throw new NodeValidationError(
+        `Node type ${definition.type} has an invalid textContent declaration`,
+      );
+    }
+  }
+  const kinds = definition.assetKinds;
+  if (kinds !== undefined && (!Array.isArray(kinds) || kinds.some((kind) => typeof kind !== "string" || !kind.trim()))) {
+    throw new NodeValidationError(
+      `Node type ${definition.type} assetKinds must be non-empty strings`,
+    );
+  }
+}
+
+/**
+ * Where a node type keeps its editable text (ADR 0021). Types that declare
+ * `textContent` use it; an undeclared `"text"` type keeps the long-standing
+ * convention of `props.text`. Returns undefined for types without text.
+ */
+export function resolveTextContent(
+  type: string,
+  definition: Pick<NodeTypeDefinition, "textContent"> | undefined,
+): NodeTextContent | undefined {
+  if (definition?.textContent) return definition.textContent;
+  return type === "text" ? { source: "prop", key: "text" } : undefined;
 }
 
 function assertResizePolicy<Props extends JsonValue>(definition: NodeTypeDefinition<Props>): void {
@@ -173,6 +208,12 @@ function freezeDefinition<Props extends JsonValue>(
     ...(definition.resize === undefined
       ? {}
       : { resize: Object.freeze({ ...definition.resize }) }),
+    ...(definition.textContent === undefined
+      ? {}
+      : { textContent: Object.freeze({ ...definition.textContent }) }),
+    ...(definition.assetKinds === undefined
+      ? {}
+      : { assetKinds: Object.freeze([...definition.assetKinds]) }),
   };
   return Object.freeze(registered) as RegisteredDefinition;
 }

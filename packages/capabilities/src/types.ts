@@ -113,13 +113,21 @@ export type UpdateNodeInput = {
   source?: AssetImportSource;
 };
 export type ChangeSet = BoardChangeSet;
-export type WriteResult = { changed: boolean; nodes: readonly BoardNode[]; assets?: readonly AssetRecord[]; deletedNodeIds?: readonly string[]; deletedAssetIds?: readonly string[]; connections?: readonly BoardConnection[]; deletedConnectionIds?: readonly string[]; revision: number; changeSet?: BoardChangeSet; requestId?: string };
+/** A node whose primary content was replaced; `from` is absent when it had none (ADR 0021). */
+export type ReplacedContent = { nodeId: string; from?: string; to: string };
+export type WriteResult = { changed: boolean; nodes: readonly BoardNode[]; assets?: readonly AssetRecord[]; deletedNodeIds?: readonly string[]; deletedAssetIds?: readonly string[]; connections?: readonly BoardConnection[]; deletedConnectionIds?: readonly string[]; replaced?: readonly ReplacedContent[]; revision: number; changeSet?: BoardChangeSet; requestId?: string };
+/**
+ * Host service that returns the text body of an asset (ADR 0021), used for
+ * text edits on node types whose `textContent` lives in their primary asset.
+ */
+export type ReadTextService = (input: { assetId: string }, options: RequestOptions) => Promise<string> | string;
+export type ReadTextResult = { assetId: string; text: string; revision: number; requestId?: string };
 export type PreviewResult = { nodeId: string; dataUrl: string; mimeType: string; width?: number; height?: number; revision: number; requestId?: string };
 export type CaptureResult = { dataUrl: string; mimeType: string; width?: number; height?: number; revision: number; requestId?: string };
 export type PreviewService = (input: { nodeId: string; maxWidth?: number; maxHeight?: number; frameNumber?: number; fps?: number }, options: RequestOptions) => Promise< Omit<PreviewResult, "revision" | "requestId"> > | Omit<PreviewResult, "revision" | "requestId">;
 export type CaptureService = (input: JsonValue, options: RequestOptions) => Promise<Omit<CaptureResult, "revision" | "requestId">> | Omit<CaptureResult, "revision" | "requestId">;
 export type BoardCapabilities = {
-  availability: { preview: boolean; capture: boolean; import: boolean };
+  availability: { preview: boolean; capture: boolean; import: boolean; readText: boolean };
   document: { snapshot(options?: RequestOptions): Promise<Readonly<BoardDocument>>; load(input: unknown, options?: DocumentLoadOptions & WriteOptions): Promise<{ changed: boolean; revision: number; changeSet: BoardChangeSet; requestId?: string }>; validate(input: unknown, options?: RequestOptions): Promise<BoardDocument> };
   nodes: { read(input?: ReadNodesInput, options?: RequestOptions): Promise<ReadNodesResult>; create(input: { nodes: readonly CreateNodeInput[]; /** Place nodes given without x and y next to related nodes or existing content (ADR 0018). */ autoPlace?: boolean } & NodeWriteBatch, options?: WriteOptions): Promise<WriteResult>; update(input: { nodes: readonly UpdateNodeInput[] } & NodeWriteBatch, options?: WriteOptions): Promise<WriteResult>; delete(input: { nodeIds: readonly string[] }, options?: WriteOptions): Promise<WriteResult> };
   /** Connections between nodes (ADR 0017). */
@@ -128,7 +136,9 @@ export type BoardCapabilities = {
     create(input: { connections: readonly ConnectionInput[] }, options?: WriteOptions): Promise<WriteResult>;
     delete(input: { ids: readonly string[] }, options?: WriteOptions): Promise<WriteResult>;
   };
-  assets: { read(input?: { ids?: readonly string[]; kinds?: readonly string[]; limit?: number; cursor?: string }, options?: RequestOptions): Promise<ReadAssetsResult>; upsert(input: { assets: readonly AssetRecord[] }, options?: WriteOptions): Promise<WriteResult>; remove(input: { assetIds: readonly string[] }, options?: WriteOptions): Promise<WriteResult> };
+  assets: { read(input?: { ids?: readonly string[]; kinds?: readonly string[]; limit?: number; cursor?: string }, options?: RequestOptions): Promise<ReadAssetsResult>; upsert(input: { assets: readonly AssetRecord[] }, options?: WriteOptions): Promise<WriteResult>; remove(input: { assetIds: readonly string[] }, options?: WriteOptions): Promise<WriteResult>;
+    /** Text body of an asset through the host's ReadTextService; CAPABILITY_UNAVAILABLE without one (ADR 0021). */
+    readText(input: { assetId: string }, options?: RequestOptions): Promise<ReadTextResult> };
   selection: { get(options?: RequestOptions): Promise<readonly string[]>; set(nodeIds: readonly string[], options?: WriteOptions): Promise<{ nodeIds: readonly string[]; requestId?: string }> };
   viewport: { get(options?: RequestOptions): Promise<ViewportSnapshot>; set(viewport: ViewportSnapshot, options?: WriteOptions): Promise<{ viewport: ViewportSnapshot; requestId?: string }> };
   history: { canUndo(): boolean; canRedo(): boolean; clear(): void; undo(options?: WriteOptions): BoardChangeSet | undefined; redo(options?: WriteOptions): BoardChangeSet | undefined };
