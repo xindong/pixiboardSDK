@@ -64,6 +64,11 @@ export type BoardCapabilities = {
         preview: boolean;
         capture: boolean;
         import: boolean;
+        readText: boolean;
+    };
+    nodeTypes: {
+        list(): readonly string[];
+        describe(type: string): NodeTypeDescription | undefined;
     };
     document: {
         snapshot(options?: RequestOptions): Promise<Readonly<BoardDocument>>;
@@ -116,6 +121,9 @@ export type BoardCapabilities = {
         remove(input: {
             assetIds: readonly string[];
         }, options?: WriteOptions): Promise<WriteResult>;
+        readText(input: {
+            assetId: string;
+        }, options?: RequestOptions): Promise<ReadTextResult>;
     };
     selection: {
         get(options?: RequestOptions): Promise<readonly string[]>;
@@ -158,6 +166,7 @@ export type BoardCapabilityServices = {
     preview?: PreviewService;
     capture?: CaptureService;
     import?: AssetImportService;
+    readText?: ReadTextService;
 };
 
 // @public (undocumented)
@@ -302,6 +311,13 @@ export type NodePlacement = {
 };
 
 // @public
+export type NodeTypeDescription = {
+    type: string;
+    textContent?: NodeTextContent;
+    assetKinds?: readonly string[];
+};
+
+// @public
 export type NodeWriteBatch = {
     connections?: readonly ConnectionInput[];
     spacing?: Partial<LayoutSpacing>;
@@ -362,6 +378,26 @@ export type ReadNodesResult = {
 };
 
 // @public (undocumented)
+export type ReadTextResult = {
+    assetId: string;
+    text: string;
+    revision: number;
+    requestId?: string;
+};
+
+// @public
+export type ReadTextService = (input: {
+    assetId: string;
+}, options: RequestOptions) => Promise<string> | string;
+
+// @public
+export type ReplacedContent = {
+    nodeId: string;
+    from?: string;
+    to: string;
+};
+
+// @public (undocumented)
 export type RequestOptions = {
     signal?: AbortSignal;
     requestId?: string;
@@ -392,6 +428,7 @@ export type WriteResult = {
     deletedAssetIds?: readonly string[];
     connections?: readonly BoardConnection[];
     deletedConnectionIds?: readonly string[];
+    replaced?: readonly ReplacedContent[];
     revision: number;
     changeSet?: BoardChangeSet;
     requestId?: string;
@@ -399,15 +436,16 @@ export type WriteResult = {
 
 // Warnings were encountered during analysis:
 //
-// dist/layout-BJf25-Zp.d.ts:67:5 - (ae-forgotten-export) The symbol "AssetRef" needs to be exported by the entry point capabilities.d.ts
-// dist/layout-BJf25-Zp.d.ts:69:5 - (ae-forgotten-export) The symbol "ContentFit" needs to be exported by the entry point capabilities.d.ts
-// dist/layout-BJf25-Zp.d.ts:156:5 - (ae-forgotten-export) The symbol "ChangeOrigin" needs to be exported by the entry point capabilities.d.ts
-// dist/types--LHfgVdp.d.ts:17:5 - (ae-forgotten-export) The symbol "NodeListFilter" needs to be exported by the entry point capabilities.d.ts
-// dist/types--LHfgVdp.d.ts:92:5 - (ae-forgotten-export) The symbol "LayoutSide" needs to be exported by the entry point capabilities.d.ts
-// dist/types--LHfgVdp.d.ts:106:5 - (ae-forgotten-export) The symbol "LayoutSpacing" needs to be exported by the entry point capabilities.d.ts
-// dist/types--LHfgVdp.d.ts:129:5 - (ae-forgotten-export) The symbol "BoardNodePatch" needs to be exported by the entry point capabilities.d.ts
-// dist/types--LHfgVdp.d.ts:178:9 - (ae-forgotten-export) The symbol "BoardDocument" needs to be exported by the entry point capabilities.d.ts
-// dist/types--LHfgVdp.d.ts:238:9 - (ae-forgotten-export) The symbol "ViewportSnapshot" needs to be exported by the entry point capabilities.d.ts
+// dist/layout-CAWBRXY5.d.ts:67:5 - (ae-forgotten-export) The symbol "AssetRef" needs to be exported by the entry point capabilities.d.ts
+// dist/layout-CAWBRXY5.d.ts:69:5 - (ae-forgotten-export) The symbol "ContentFit" needs to be exported by the entry point capabilities.d.ts
+// dist/layout-CAWBRXY5.d.ts:175:5 - (ae-forgotten-export) The symbol "ChangeOrigin" needs to be exported by the entry point capabilities.d.ts
+// dist/types-XNGlEQKO.d.ts:17:5 - (ae-forgotten-export) The symbol "NodeListFilter" needs to be exported by the entry point capabilities.d.ts
+// dist/types-XNGlEQKO.d.ts:92:5 - (ae-forgotten-export) The symbol "LayoutSide" needs to be exported by the entry point capabilities.d.ts
+// dist/types-XNGlEQKO.d.ts:106:5 - (ae-forgotten-export) The symbol "LayoutSpacing" needs to be exported by the entry point capabilities.d.ts
+// dist/types-XNGlEQKO.d.ts:129:5 - (ae-forgotten-export) The symbol "BoardNodePatch" needs to be exported by the entry point capabilities.d.ts
+// dist/types-XNGlEQKO.d.ts:169:5 - (ae-forgotten-export) The symbol "NodeTextContent" needs to be exported by the entry point capabilities.d.ts
+// dist/types-XNGlEQKO.d.ts:213:9 - (ae-forgotten-export) The symbol "BoardDocument" needs to be exported by the entry point capabilities.d.ts
+// dist/types-XNGlEQKO.d.ts:277:9 - (ae-forgotten-export) The symbol "ViewportSnapshot" needs to be exported by the entry point capabilities.d.ts
 
 // (No @packageDocumentation comment for this package)
 

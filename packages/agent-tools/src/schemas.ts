@@ -110,7 +110,7 @@ export function createCanvasSchemas(options: CanvasSchemaOptions = {}) {
     cursor: str("Next page: page.nextCursor from the previous result"),
   };
   const rect = obj({ x: num("Left"), y: num("Top"), width: num("Width"), height: num("Height") }, ["x", "y", "width", "height"]);
-  const readBranches: Record<CanvasReadType, unknown> = {
+  const readBranches: Record<CanvasReadType, ReturnType<typeof obj>> = {
     overview: obj({ type: { const: "overview", description: "Whole board as JSON: every node's id, type, name, position and size, all connections, bounds and nextFreeSpot. Prefer map, which says the same in far fewer tokens." } }, ["type"]),
     map: obj({
       type: { const: "map", description: "The cheapest way to understand the board: a text map with one line per node (id, type, name, position, size), groups of connected nodes, connections, counts, bounds and a free spot for new content. Reading it once is usually enough before writing." },

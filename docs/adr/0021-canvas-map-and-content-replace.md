@@ -34,10 +34,10 @@ textContent?: { source: "prop"; key: string } | { source: "asset"; role?: "prima
 assetKinds?: readonly string[];
 ```
 
-- `textContent`：这种节点可编辑的文字在哪里。内置 `text` 节点声明为 `{ source: "prop", key: "text" }`。
+- `textContent`：这种节点可编辑的文字在哪里。SDK 没有内置 `text` 节点定义，`resolveTextContent(type, definition)` 对未声明的 `"text"` 类型沿用 `props.text` 的既有约定，其他未声明类型没有文字。
 - `assetKinds`：这种节点接受的素材类型。
 
-两者都可选，未声明时行为不变。下面的简表摘要、资料全文、`edits` 和类型校验都只依赖这两个声明，不写死节点类型名。
+两者都可选，未声明时行为不变。下面的简表摘要、资料全文、`edits` 和类型校验都只依赖这两个声明，不写死节点类型名。agent-tools 只拿得到 `BoardCapabilities`，所以 capabilities 新增只读的 `nodeTypes.list()` / `nodeTypes.describe(type)`，宿主不用额外传。
 
 ### 2. 读取文本简表：`type: "map"`（agent-tools）
 
@@ -56,24 +56,26 @@ assetKinds?: readonly string[];
   - `area`：落在矩形内的节点。
 - **预算**：`budget` 是字符上限，默认 16000。超出时按优先级收缩，`complete: false`，并在文本末尾说明怎么继续读（`focus` / `area` / `nodes`）。
 - **导出的纯函数**：`selectMapNodes`、`formatCanvasMap`，供宿主组装消息时复用，保证消息里的格式与工具读出来的一致。
-- **语言**：标签文字内置 `en`、`zh-CN`，通过 `locale` 选择，默认 `en`。
+- **语言**：标签文字内置 `en`、`zh-CN`，通过 `locale` 选择（工具用 `createPixiBoardAgentTools` 的 `locale` 选项），默认 `en`。英文行用 ` | ` 分隔，中文用 `｜`。
+- **连线含义**：SDK 只写「from → to」，不规定连线的业务含义；含义由宿主在自己的规则里说明。
 - **`overview`**：保留，结构不变；Schema 说明推荐优先用 `map`。
 
 ### 3. 组装画布资料：`buildCanvasContext`（agent-tools，纯函数）
 
 ```ts
 buildCanvasContext({
-  snapshot, connections, selection?, viewport?, budget?, locale?,
+  revision, nodes, connections, selection?, viewport?, budget?, textBudget?, mapThreshold?, locale?,
+  textContent?(type): NodeTextContent | undefined, // 默认只认 "text" 约定；宿主传 capabilities.nodeTypes.describe
   readText?(node): string | undefined,   // 宿主提供原件文字（同步，宿主预先取好）
   annotate?(node): string[],             // 宿主给选中节点追加的行（本机路径、附图说明……）
-  sections?: Array<{ title: string; text: string; priority: number }>, // 宿主段落（规则、偏好……）
-}) → { text: string; complete: boolean; truncated: string[] }
+  sections?: Array<{ title: string; text: string; placement?: "start" | "end" }>, // 宿主段落（规则、偏好……）
+}) → { text: string; complete: boolean; truncated: string[]; listedIds: string[] }
 ```
 
-- **输出顺序**：头部（画布、版本、计数、范围、建议落点）→ 宿主段落 → 选中节点详情（位置大小、`annotate` 行、按 `textContent` 取到的全文）→ 简表（第 2 节，有选中时以它们为 `focus`，否则全画布，再补视野内节点）。
-- **预算**：按段分配，默认 32000。宿主段落最先保证；选中节点的全文合计约 12000，超出时均分截断并注明；剩余给简表。
-- **文字是数据**：节点里的文字原样作为数据放进资料，明确标注为参考资料。
-- **调用方**：宿主可以用它组装消息附带的资料，也可以用在每轮对话前附加的资料里。测试页的节点消息改用它，作为第二个接入方验证通用性。
+- **输出顺序**：头部（画布、版本、计数、范围、建议落点，并说明这是快照、写入基于最新状态）→ `start` 段落 → 选中节点详情（位置大小、`annotate` 行、按 `textContent` 取到的全文）→ 其他节点的简表（节点数 ≤ `mapThreshold`（默认 80）时全量，否则以选中节点为 `focus`、再补视野内和最近的节点）→ `end` 段落。
+- **预算**：默认 32000。宿主段落最先保证；选中节点的全文合计默认 12000，短的先拿够，长的均分剩余，超出时截断并注明；剩余给简表。
+- **文字是数据**：节点里的文字原样作为数据放进资料。
+- **调用方**：宿主可以用它组装消息附带的资料，也可以用在每轮对话前附加的资料里。测试页（`apps/site`）的节点消息仍走它自己的旧工具协议和可配置的 JSON 上下文，不在本次改动范围；通用性由 agent-tools 中不依赖宿主的单元测试保证。
 
 ### 4. 替换节点内容（capabilities）
 
@@ -81,7 +83,8 @@ buildCanvasContext({
 
 - **尺寸**：未给尺寸时，保持左上角和宽度，高度按新素材比例计算；只给一边时另一边按比例计算（与新建一致）。按内容估算尺寸（`autoSize`）的类型规则不变。
 - **类型校验**：节点类型声明了 `assetKinds` 时，新素材类型必须在列表内，否则整批不生效，错误给出 `details.path`、节点类型和素材类型。
-- **结果**：被替换的节点给出 `replaced: { from, to }`（素材 id）。旧素材怎么保留由宿主决定。不记录节点级历史版本，恢复靠撤销。
+- **结果**：capabilities 的写入结果给出 `replaced: [{ nodeId, from?, to }]`（素材 id），agent-tools 转为 `replaced: [{ id, from?, to }]`。旧素材怎么保留由宿主决定。不记录节点级历史版本，恢复靠撤销。
+- 类型校验同样适用于新建时直接带 `asset` 或 `source` 的节点。
 
 **使用边界**（写进 Schema 说明）：
 
@@ -113,16 +116,15 @@ buildCanvasContext({
 createCanvasSchemas({
   nodeTypes,
   reads?: Array<"overview" | "map" | "nodes" | "assets" | "preview">,
-  sources?: { content?: true; url?: { description?: string }; file?: { description: string } },
-  descriptions?: Partial<Record<"read" | "write", string>>,
+  sources?: { content?: boolean; url?: boolean | { description?: string }; file?: boolean | { description?: string } },
 })
 ```
 
-- 省略 `sources.file` 就不出现 `source.type:"file"` 和节点层 `path`。
-- 宿主用 `description` 写明 `path` 的含义，例如「相对于任务工作目录的路径」。
+- `sources.file: false` 时不出现 `source.type:"file"`、节点层 `path` 和 `rootPath`；`url`、`content` 同理。
+- 宿主用 `description` 写明 `path` / `url` 的含义，例如「相对于任务工作目录的路径」。
 - `reads` 省略某类读取（例如没有画面服务的宿主去掉 `preview`）。
-- 节点层与 `source` 重复的文件字段（`fileName`、`mimeType`、`relativePath`、`baseUrl`、`rootPath`）只在启用对应来源时出现。
-- 不传新选项时，输出与现在相同。
+- `createPixiBoardAgentTools` 接受同样的 `reads`、`sources`：生成的 Schema 与之一致，未声明的读取类型和来源在运行时也会被拒绝，错误给出 `details.available`。
+- 不传新选项时，来源和读取类型与现在相同，另含本次新增的 `map` 读取和 `edits` 字段。
 
 ### 版本
 

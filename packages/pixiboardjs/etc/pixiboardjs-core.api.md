@@ -503,6 +503,15 @@ export type NodeResizeRequest = {
     minHeight?: number;
 };
 
+// @public
+export type NodeTextContent = {
+    source: "prop";
+    key: string;
+} | {
+    source: "asset";
+    role?: "primary";
+};
+
 // @public (undocumented)
 export type NodeTypeDefinition<Props extends JsonValue = JsonValue> = {
     type: string;
@@ -517,6 +526,8 @@ export type NodeTypeDefinition<Props extends JsonValue = JsonValue> = {
         width: number;
         height: number;
     } | undefined;
+    textContent?: NodeTextContent;
+    assetKinds?: readonly string[];
 };
 
 // @public (undocumented)
@@ -782,6 +793,9 @@ export function resolveResize<Props extends JsonValue>(node: Readonly<BoardNode<
 
 // @public
 export function resolveResizeSize<Props extends JsonValue>(node: Readonly<BoardNode<Props>>, policy: ResizePolicy<Props> | undefined, request: ResizeSizeRequest): ResolvedResizeSize<Props> | undefined;
+
+// @public
+export function resolveTextContent(type: string, definition: Pick<NodeTypeDefinition, "textContent"> | undefined): NodeTextContent | undefined;
 
 // @public
 export function resolveTextureAssetRef(node: Pick<BoardNode, "type" | "assetRefs">, kind?: string): AssetRef | undefined;

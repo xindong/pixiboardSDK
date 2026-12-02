@@ -54,6 +54,14 @@ export type AgentNodeCreate = {
 // @public (undocumented)
 export type AgentNodeUpdate = Omit<AgentNodeCreate, "type"> & {
     id: string;
+    edits?: AgentTextEdit[];
+};
+
+// @public
+export type AgentTextEdit = {
+    old: string;
+    new: string;
+    replaceAll?: boolean;
 };
 
 // @public (undocumented)
@@ -85,7 +93,13 @@ export type AgentTools = {
 export type AgentToolsOptions = {
     nodeTypes?: readonly string[];
     autoPlace?: boolean;
+    reads?: readonly CanvasReadType[];
+    sources?: CanvasSourceOptions;
+    locale?: CanvasTextLocale;
 };
+
+// @public
+export function applyEdits(text: string, edits: unknown, path?: string): string;
 
 // @public (undocumented)
 export type BoardCapabilities = {
@@ -93,6 +107,11 @@ export type BoardCapabilities = {
         preview: boolean;
         capture: boolean;
         import: boolean;
+        readText: boolean;
+    };
+    nodeTypes: {
+        list(): readonly string[];
+        describe(type: string): NodeTypeDescription | undefined;
     };
     document: {
         snapshot(options?: RequestOptions): Promise<Readonly<BoardDocument>>;
@@ -145,6 +164,9 @@ export type BoardCapabilities = {
         remove(input: {
             assetIds: readonly string[];
         }, options?: WriteOptions): Promise<WriteResult>;
+        readText(input: {
+            assetId: string;
+        }, options?: RequestOptions): Promise<ReadTextResult>;
     };
     selection: {
         get(options?: RequestOptions): Promise<readonly string[]>;
@@ -182,6 +204,60 @@ export type BoardCapabilities = {
     };
 };
 
+// @public
+export function buildCanvasContext(input: BuildCanvasContextInput): CanvasContext;
+
+// @public (undocumented)
+export type BuildCanvasContextInput = {
+    revision: number;
+    nodes: readonly BoardNode[];
+    connections: readonly MapConnection[];
+    selection?: readonly string[];
+    viewport?: MapRect;
+    budget?: number;
+    textBudget?: number;
+    mapThreshold?: number;
+    locale?: CanvasTextLocale;
+    textContent?: TextContentOf;
+    readText?(node: BoardNode): string | undefined;
+    annotate?(node: BoardNode): readonly string[];
+    sections?: readonly CanvasContextSection[];
+};
+
+// @public (undocumented)
+export const CANVAS_READ_TYPES: readonly ["overview", "map", "nodes", "assets", "preview"];
+
+// @public (undocumented)
+export type CanvasContext = {
+    text: string;
+    complete: boolean;
+    truncated: string[];
+    listedIds: string[];
+};
+
+// @public (undocumented)
+export type CanvasContextSection = {
+    title: string;
+    text: string;
+    placement?: "start" | "end";
+};
+
+// @public (undocumented)
+export type CanvasMap = {
+    text: string;
+    complete: boolean;
+    listedIds: string[];
+};
+
+// @public
+export type CanvasMapOutput = {
+    type: "map";
+    revision: number;
+    map: string;
+    complete: boolean;
+    requestId?: string;
+};
+
 // @public (undocumented)
 export type CanvasOutput = {
     type: string;
@@ -193,6 +269,11 @@ export type CanvasOutput = {
     deletedNodeIds?: string[];
     deletedConnectionIds?: string[];
     warnings?: string[];
+    replaced?: Array<{
+        id: string;
+        from?: string;
+        to: string;
+    }>;
     page?: {
         hasMore: boolean;
         nextCursor?: string;
@@ -247,6 +328,11 @@ export type CanvasOverview = {
 export type CanvasReadInput = {
     type: "overview";
 } | {
+    type: "map";
+    focus?: string[];
+    area?: MapRect;
+    budget?: number;
+} | {
     type: "nodes";
     ids?: string[];
     types?: string[];
@@ -281,9 +367,29 @@ export const canvasReadSchema: {
 };
 
 // @public (undocumented)
+export type CanvasReadType = (typeof CANVAS_READ_TYPES)[number];
+
+// @public (undocumented)
 export type CanvasSchemaOptions = {
     nodeTypes?: readonly string[];
+    reads?: readonly CanvasReadType[];
+    sources?: CanvasSourceOptions;
 };
+
+// @public
+export type CanvasSourceOption = boolean | {
+    description?: string;
+};
+
+// @public (undocumented)
+export type CanvasSourceOptions = {
+    content?: boolean;
+    url?: CanvasSourceOption;
+    file?: CanvasSourceOption;
+};
+
+// @public
+export type CanvasTextLocale = "en" | "zh-CN";
 
 // @public (undocumented)
 export type CanvasWriteInput = {
@@ -371,33 +477,91 @@ export function createCanvasSchemas(options?: CanvasSchemaOptions): {
 // @public
 export function createPixiBoardAgentTools(capabilities: BoardCapabilities, options?: AgentToolsOptions): AgentTools;
 
+// @public
+export function formatCanvasMap(input: FormatCanvasMapInput): CanvasMap;
+
+// @public (undocumented)
+export type FormatCanvasMapInput = {
+    revision: number;
+    nodes: readonly BoardNode[];
+    connections: readonly MapConnection[];
+    listed?: readonly BoardNode[];
+    scope?: MapScope;
+    budget?: number;
+    locale?: CanvasTextLocale;
+    textContent?: TextContentOf;
+};
+
+// @public (undocumented)
+export type MapConnection = {
+    source: string;
+    target: string;
+};
+
+// @public (undocumented)
+export type MapRect = {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+};
+
+// @public (undocumented)
+export type MapScope = "all" | "focus" | "area";
+
 // @public (undocumented)
 export const NODE_FIELDS: readonly ["position", "size", "rotation", "zIndex", "fit", "assetRefs", "props"];
 
+// @public
+export function nodeMapLabel(node: BoardNode, textContent?: TextContentOf): string | undefined;
+
+// @public
+export function nodeTextProp(node: BoardNode, textContent?: TextContentOf): string | undefined;
+
+// @public
+export function selectMapNodes(input: SelectMapNodesInput): {
+    scope: MapScope;
+    nodes: BoardNode[];
+};
+
+// @public (undocumented)
+export type SelectMapNodesInput = {
+    nodes: readonly BoardNode[];
+    connections: readonly MapConnection[];
+    focus?: readonly string[];
+    area?: MapRect;
+    viewport?: MapRect;
+    nearest?: number;
+};
+
 // Warnings were encountered during analysis:
 //
-// dist/agent-tools.d.ts:50:5 - (ae-forgotten-export) The symbol "LayoutSide" needs to be exported by the entry point agent-tools.d.ts
-// dist/agent-tools.d.ts:62:5 - (ae-forgotten-export) The symbol "AssetImportSource" needs to be exported by the entry point agent-tools.d.ts
-// dist/agent-tools.d.ts:76:5 - (ae-forgotten-export) The symbol "ContentFit" needs to be exported by the entry point agent-tools.d.ts
-// dist/agent-tools.d.ts:77:5 - (ae-forgotten-export) The symbol "JsonValue" needs to be exported by the entry point agent-tools.d.ts
-// dist/agent-tools.d.ts:126:5 - (ae-forgotten-export) The symbol "AssetRef" needs to be exported by the entry point agent-tools.d.ts
-// dist/types--LHfgVdp.d.ts:178:9 - (ae-forgotten-export) The symbol "BoardDocument" needs to be exported by the entry point agent-tools.d.ts
-// dist/types--LHfgVdp.d.ts:179:9 - (ae-forgotten-export) The symbol "DocumentLoadOptions" needs to be exported by the entry point agent-tools.d.ts
-// dist/types--LHfgVdp.d.ts:179:9 - (ae-forgotten-export) The symbol "WriteOptions" needs to be exported by the entry point agent-tools.d.ts
-// dist/types--LHfgVdp.d.ts:182:13 - (ae-forgotten-export) The symbol "BoardChangeSet" needs to be exported by the entry point agent-tools.d.ts
-// dist/types--LHfgVdp.d.ts:188:9 - (ae-forgotten-export) The symbol "ReadNodesInput" needs to be exported by the entry point agent-tools.d.ts
-// dist/types--LHfgVdp.d.ts:188:9 - (ae-forgotten-export) The symbol "ReadNodesResult" needs to be exported by the entry point agent-tools.d.ts
-// dist/types--LHfgVdp.d.ts:189:9 - (ae-forgotten-export) The symbol "NodeWriteBatch" needs to be exported by the entry point agent-tools.d.ts
-// dist/types--LHfgVdp.d.ts:189:9 - (ae-forgotten-export) The symbol "WriteResult" needs to be exported by the entry point agent-tools.d.ts
-// dist/types--LHfgVdp.d.ts:190:13 - (ae-forgotten-export) The symbol "CreateNodeInput" needs to be exported by the entry point agent-tools.d.ts
-// dist/types--LHfgVdp.d.ts:194:13 - (ae-forgotten-export) The symbol "UpdateNodeInput" needs to be exported by the entry point agent-tools.d.ts
-// dist/types--LHfgVdp.d.ts:205:13 - (ae-forgotten-export) The symbol "BoardConnection" needs to be exported by the entry point agent-tools.d.ts
-// dist/types--LHfgVdp.d.ts:210:13 - (ae-forgotten-export) The symbol "ConnectionInput" needs to be exported by the entry point agent-tools.d.ts
-// dist/types--LHfgVdp.d.ts:217:9 - (ae-forgotten-export) The symbol "ReadAssetsResult" needs to be exported by the entry point agent-tools.d.ts
-// dist/types--LHfgVdp.d.ts:224:13 - (ae-forgotten-export) The symbol "AssetRecord" needs to be exported by the entry point agent-tools.d.ts
-// dist/types--LHfgVdp.d.ts:238:9 - (ae-forgotten-export) The symbol "ViewportSnapshot" needs to be exported by the entry point agent-tools.d.ts
-// dist/types--LHfgVdp.d.ts:252:9 - (ae-forgotten-export) The symbol "PreviewResult" needs to be exported by the entry point agent-tools.d.ts
-// dist/types--LHfgVdp.d.ts:262:9 - (ae-forgotten-export) The symbol "CaptureResult" needs to be exported by the entry point agent-tools.d.ts
+// dist/agent-tools.d.ts:76:5 - (ae-forgotten-export) The symbol "BoardNode" needs to be exported by the entry point agent-tools.d.ts
+// dist/agent-tools.d.ts:88:5 - (ae-forgotten-export) The symbol "TextContentOf" needs to be exported by the entry point agent-tools.d.ts
+// dist/agent-tools.d.ts:161:5 - (ae-forgotten-export) The symbol "LayoutSide" needs to be exported by the entry point agent-tools.d.ts
+// dist/agent-tools.d.ts:173:5 - (ae-forgotten-export) The symbol "AssetImportSource" needs to be exported by the entry point agent-tools.d.ts
+// dist/agent-tools.d.ts:187:5 - (ae-forgotten-export) The symbol "ContentFit" needs to be exported by the entry point agent-tools.d.ts
+// dist/agent-tools.d.ts:188:5 - (ae-forgotten-export) The symbol "JsonValue" needs to be exported by the entry point agent-tools.d.ts
+// dist/agent-tools.d.ts:250:5 - (ae-forgotten-export) The symbol "AssetRef" needs to be exported by the entry point agent-tools.d.ts
+// dist/types-XNGlEQKO.d.ts:210:9 - (ae-forgotten-export) The symbol "NodeTypeDescription" needs to be exported by the entry point agent-tools.d.ts
+// dist/types-XNGlEQKO.d.ts:213:9 - (ae-forgotten-export) The symbol "BoardDocument" needs to be exported by the entry point agent-tools.d.ts
+// dist/types-XNGlEQKO.d.ts:214:9 - (ae-forgotten-export) The symbol "DocumentLoadOptions" needs to be exported by the entry point agent-tools.d.ts
+// dist/types-XNGlEQKO.d.ts:214:9 - (ae-forgotten-export) The symbol "WriteOptions" needs to be exported by the entry point agent-tools.d.ts
+// dist/types-XNGlEQKO.d.ts:217:13 - (ae-forgotten-export) The symbol "BoardChangeSet" needs to be exported by the entry point agent-tools.d.ts
+// dist/types-XNGlEQKO.d.ts:223:9 - (ae-forgotten-export) The symbol "ReadNodesInput" needs to be exported by the entry point agent-tools.d.ts
+// dist/types-XNGlEQKO.d.ts:223:9 - (ae-forgotten-export) The symbol "ReadNodesResult" needs to be exported by the entry point agent-tools.d.ts
+// dist/types-XNGlEQKO.d.ts:224:9 - (ae-forgotten-export) The symbol "NodeWriteBatch" needs to be exported by the entry point agent-tools.d.ts
+// dist/types-XNGlEQKO.d.ts:224:9 - (ae-forgotten-export) The symbol "WriteResult" needs to be exported by the entry point agent-tools.d.ts
+// dist/types-XNGlEQKO.d.ts:225:13 - (ae-forgotten-export) The symbol "CreateNodeInput" needs to be exported by the entry point agent-tools.d.ts
+// dist/types-XNGlEQKO.d.ts:229:13 - (ae-forgotten-export) The symbol "UpdateNodeInput" needs to be exported by the entry point agent-tools.d.ts
+// dist/types-XNGlEQKO.d.ts:240:13 - (ae-forgotten-export) The symbol "BoardConnection" needs to be exported by the entry point agent-tools.d.ts
+// dist/types-XNGlEQKO.d.ts:245:13 - (ae-forgotten-export) The symbol "ConnectionInput" needs to be exported by the entry point agent-tools.d.ts
+// dist/types-XNGlEQKO.d.ts:252:9 - (ae-forgotten-export) The symbol "ReadAssetsResult" needs to be exported by the entry point agent-tools.d.ts
+// dist/types-XNGlEQKO.d.ts:259:13 - (ae-forgotten-export) The symbol "AssetRecord" needs to be exported by the entry point agent-tools.d.ts
+// dist/types-XNGlEQKO.d.ts:265:9 - (ae-forgotten-export) The symbol "ReadTextResult" needs to be exported by the entry point agent-tools.d.ts
+// dist/types-XNGlEQKO.d.ts:277:9 - (ae-forgotten-export) The symbol "ViewportSnapshot" needs to be exported by the entry point agent-tools.d.ts
+// dist/types-XNGlEQKO.d.ts:291:9 - (ae-forgotten-export) The symbol "PreviewResult" needs to be exported by the entry point agent-tools.d.ts
+// dist/types-XNGlEQKO.d.ts:301:9 - (ae-forgotten-export) The symbol "CaptureResult" needs to be exported by the entry point agent-tools.d.ts
 
 // (No @packageDocumentation comment for this package)
 
