@@ -920,17 +920,17 @@ export type WorldBounds = {
 
 // Warnings were encountered during analysis:
 //
-// dist/types-DYLS8O-J.d.ts:39:5 - (ae-forgotten-export) The symbol "ConnectionStyle" needs to be exported by the entry point types.d.ts
-// dist/types-DYLS8O-J.d.ts:42:5 - (ae-forgotten-export) The symbol "ConnectionCurve" needs to be exported by the entry point types.d.ts
-// dist/types-DYLS8O-J.d.ts:233:5 - (ae-forgotten-export) The symbol "BoardCoreOptions" needs to be exported by the entry point types.d.ts
-// dist/types-DYLS8O-J.d.ts:236:5 - (ae-forgotten-export) The symbol "PreviewService" needs to be exported by the entry point types.d.ts
-// dist/types-DYLS8O-J.d.ts:237:5 - (ae-forgotten-export) The symbol "CaptureService" needs to be exported by the entry point types.d.ts
-// dist/types-DYLS8O-J.d.ts:238:5 - (ae-forgotten-export) The symbol "AssetImportService" needs to be exported by the entry point types.d.ts
-// dist/types-DYLS8O-J.d.ts:328:9 - (ae-forgotten-export) The symbol "SnapGuide" needs to be exported by the entry point types.d.ts
-// dist/types-DYLS8O-J.d.ts:447:9 - (ae-forgotten-export) The symbol "TextThemeResolver" needs to be exported by the entry point types.d.ts
-// dist/types-DYLS8O-J.d.ts:476:9 - (ae-forgotten-export) The symbol "ViewportAnimationOptions" needs to be exported by the entry point types.d.ts
-// dist/types-DYLS8O-J.d.ts:476:9 - (ae-forgotten-export) The symbol "ViewportAnimation" needs to be exported by the entry point types.d.ts
-// dist/types-DYLS8O-J.d.ts:494:9 - (ae-forgotten-export) The symbol "BoardConnectionCreateInput" needs to be exported by the entry point types.d.ts
+// dist/types-BC2KLGKQ.d.ts:39:5 - (ae-forgotten-export) The symbol "ConnectionStyle" needs to be exported by the entry point types.d.ts
+// dist/types-BC2KLGKQ.d.ts:42:5 - (ae-forgotten-export) The symbol "ConnectionCurve" needs to be exported by the entry point types.d.ts
+// dist/types-BC2KLGKQ.d.ts:233:5 - (ae-forgotten-export) The symbol "BoardCoreOptions" needs to be exported by the entry point types.d.ts
+// dist/types-BC2KLGKQ.d.ts:236:5 - (ae-forgotten-export) The symbol "PreviewService" needs to be exported by the entry point types.d.ts
+// dist/types-BC2KLGKQ.d.ts:237:5 - (ae-forgotten-export) The symbol "CaptureService" needs to be exported by the entry point types.d.ts
+// dist/types-BC2KLGKQ.d.ts:238:5 - (ae-forgotten-export) The symbol "AssetImportService" needs to be exported by the entry point types.d.ts
+// dist/types-BC2KLGKQ.d.ts:328:9 - (ae-forgotten-export) The symbol "SnapGuide" needs to be exported by the entry point types.d.ts
+// dist/types-BC2KLGKQ.d.ts:447:9 - (ae-forgotten-export) The symbol "TextThemeResolver" needs to be exported by the entry point types.d.ts
+// dist/types-BC2KLGKQ.d.ts:476:9 - (ae-forgotten-export) The symbol "ViewportAnimationOptions" needs to be exported by the entry point types.d.ts
+// dist/types-BC2KLGKQ.d.ts:476:9 - (ae-forgotten-export) The symbol "ViewportAnimation" needs to be exported by the entry point types.d.ts
+// dist/types-BC2KLGKQ.d.ts:494:9 - (ae-forgotten-export) The symbol "BoardConnectionCreateInput" needs to be exported by the entry point types.d.ts
 // dist/types-ehI05gzR.d.ts:210:9 - (ae-forgotten-export) The symbol "NodeTypeDescription" needs to be exported by the entry point types.d.ts
 // dist/types-ehI05gzR.d.ts:213:9 - (ae-forgotten-export) The symbol "RequestOptions" needs to be exported by the entry point types.d.ts
 // dist/types-ehI05gzR.d.ts:214:9 - (ae-forgotten-export) The symbol "DocumentLoadOptions_2" needs to be exported by the entry point types.d.ts

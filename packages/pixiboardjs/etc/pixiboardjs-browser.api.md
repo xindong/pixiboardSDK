@@ -2429,9 +2429,9 @@ export function wrapTextLines(text: string, maxWidth: number, font: {
 
 // Warnings were encountered during analysis:
 //
-// dist/types-DYLS8O-J.d.ts:233:5 - (ae-forgotten-export) The symbol "BoardCoreOptions" needs to be exported by the entry point browser.d.ts
-// dist/types-DYLS8O-J.d.ts:236:5 - (ae-forgotten-export) The symbol "PreviewService" needs to be exported by the entry point browser.d.ts
-// dist/types-DYLS8O-J.d.ts:237:5 - (ae-forgotten-export) The symbol "CaptureService" needs to be exported by the entry point browser.d.ts
+// dist/types-BC2KLGKQ.d.ts:233:5 - (ae-forgotten-export) The symbol "BoardCoreOptions" needs to be exported by the entry point browser.d.ts
+// dist/types-BC2KLGKQ.d.ts:236:5 - (ae-forgotten-export) The symbol "PreviewService" needs to be exported by the entry point browser.d.ts
+// dist/types-BC2KLGKQ.d.ts:237:5 - (ae-forgotten-export) The symbol "CaptureService" needs to be exported by the entry point browser.d.ts
 // dist/types-ehI05gzR.d.ts:210:9 - (ae-forgotten-export) The symbol "NodeTypeDescription" needs to be exported by the entry point browser.d.ts
 // dist/types-ehI05gzR.d.ts:214:9 - (ae-forgotten-export) The symbol "DocumentLoadOptions_2" needs to be exported by the entry point browser.d.ts
 // dist/types-ehI05gzR.d.ts:214:9 - (ae-forgotten-export) The symbol "WriteOptions" needs to be exported by the entry point browser.d.ts

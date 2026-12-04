@@ -182,9 +182,9 @@ export function isTextNodeAlign(value: unknown): value is TextNodeAlign {
 /**
  * Resolves the rendering variant for a text node.
  *
- * Legacy nodes that only carry `{ text, style }` without `variant`, `tone` or
- * `autoFit` continue to render as `"plain"` for backwards compatibility. Nodes
- * created via `createTextNodeDefinition()` receive `variant: "note"` by default.
+ * Minimal nodes that only carry `{ text, style }` without `variant`, `tone` or
+ * `autoFit` render as `"plain"`. Nodes created via `createTextNodeDefinition()`
+ * receive `variant: "note"` by default.
  */
 export function resolveTextVariant(props: Readonly<Record<string, unknown>>): TextNodeVariant {
   if (isTextNodeVariant(props.variant)) return props.variant;
@@ -321,8 +321,8 @@ function readRawStyle(props: Readonly<Record<string, unknown>>): TextNodeStyle {
 
 function resolveLineHeightRatio(raw: unknown, variant: TextNodeVariant): number {
   if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
-    // Allow legacy absolute pixel line heights (> 4) or relative multipliers (<= 4).
-    return raw > 4 ? raw : raw;
+    // Accepts absolute pixel line heights (> 4) or relative multipliers (<= 4).
+    return raw;
   }
   return variant === "note" ? TEXT_NOTE_DEFAULTS.lineHeight : TEXT_DEFAULTS.lineHeight;
 }
