@@ -2,12 +2,19 @@ import type { AssetRef, BoardChangeSet, BoardNode, BoardDocument, BoardDocumentU
 export type PixiDisplayObject = { visible?: boolean; x?: number; y?: number; rotation?: number; zIndex?: number; addChild?(child: PixiDisplayObject): void; removeChild?(child: PixiDisplayObject): void; destroy?(options?: unknown): void; [key: string]: unknown };
 export type PixiTicker = { add?(listener: (...args: unknown[]) => void): void; remove?(listener: (...args: unknown[]) => void): void; start?(): void; stop?(): void; count?: number };
 export type PixiApplication = { stage: PixiDisplayObject; init?(options?: Record<string, unknown>): Promise<void> | void; initOptions?: Record<string, unknown>; destroy?(rendererOptions?: boolean | Record<string, unknown>, stageOptions?: boolean | Record<string, unknown>): void; canvas?: unknown; view?: unknown; ticker?: PixiTicker; render?(): void; renderer?: { extract?: { base64?(options: Record<string, unknown>): Promise<string> | string } }; screen?: { width: number; height: number } };
-export type PixiViewFactory = { createContainer(): PixiDisplayObject; createRect?(width: number, height: number, fill: number | string): PixiDisplayObject; createImage?(ref: AssetRef | undefined, node: Readonly<BoardNode>): PixiDisplayObject | Promise<PixiDisplayObject>; createText?(text: string, style?: Record<string, unknown>): PixiDisplayObject };
+export type PixiGraphicsObject = PixiDisplayObject & {
+  clear?(): PixiGraphicsObject;
+  rect?(x: number, y: number, width: number, height: number): PixiGraphicsObject;
+  roundRect?(x: number, y: number, width: number, height: number, radius?: number): PixiGraphicsObject;
+  fill?(style: number | string | { color: number | string; alpha?: number }): PixiGraphicsObject;
+  stroke?(style: number | string | { width?: number; color: number | string; alpha?: number }): PixiGraphicsObject;
+};
+export type PixiViewFactory = { createContainer(): PixiDisplayObject; createGraphics?(): PixiGraphicsObject; createRect?(width: number, height: number, fill: number | string): PixiDisplayObject; createImage?(ref: AssetRef | undefined, node: Readonly<BoardNode>): PixiDisplayObject | Promise<PixiDisplayObject>; createText?(text: string, style?: Record<string, unknown>): PixiDisplayObject };
 export type PixiApplicationFactory = () => PixiApplication | Promise<PixiApplication>;
 export type PixiRuntimeModule = {
   Application: new () => PixiApplication;
   Container: new (options?: Record<string, unknown>) => PixiDisplayObject;
-  Graphics: new () => PixiDisplayObject & { rect?(x: number, y: number, width: number, height: number): PixiDisplayObject; fill?(color: number | string): PixiDisplayObject };
+  Graphics: new () => PixiGraphicsObject;
   Sprite: new (texture?: unknown) => PixiDisplayObject;
   Text: new (options?: unknown) => PixiDisplayObject;
   Texture?: { from(source: unknown): unknown };

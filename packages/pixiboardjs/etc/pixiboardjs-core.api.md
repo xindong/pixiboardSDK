@@ -318,8 +318,14 @@ export function createMediaMetadata(input: MediaMetadata_2): MediaMetadata_2;
 // @public
 export function createPreviewSpec(node: PreviewNode, options?: PreviewSpecOptions): PreviewSpec;
 
+// @public
+export function createTextNodeDefinition(options?: TextNodeDefinitionOptions): NodeTypeDefinition<TextNodeProps>;
+
 // @public (undocumented)
 export const DEFAULT_LAYOUT_SPACING: Readonly<LayoutSpacing>;
+
+// @public
+export const defaultMeasureText: TextMeasureFn;
 
 // @public (undocumented)
 export type DocumentLoadOptions = {
@@ -337,6 +343,9 @@ export class DocumentValidationError extends PixiBoardCoreError {
 
 // @public
 export function estimateTextSize(text: string, options?: TextSizeOptions): LayoutSize;
+
+// @public (undocumented)
+export function extractTextContent(props: Readonly<Record<string, unknown>>, fallbackName?: string): string;
 
 // @public (undocumented)
 export type FitBoundsOptions = {
@@ -372,6 +381,15 @@ export function isRenderAssetKind(value: string): value is RenderAssetKind;
 
 // @public (undocumented)
 export function isResizeHandle(value: unknown): value is ResizeHandle;
+
+// @public (undocumented)
+export function isTextNodeAlign(value: unknown): value is TextNodeAlign;
+
+// @public (undocumented)
+export function isTextNodeTone(value: unknown): value is TextNodeTone;
+
+// @public (undocumented)
+export function isTextNodeVariant(value: unknown): value is TextNodeVariant;
 
 // @public (undocumented)
 export type JsonPrimitive = null | boolean | number | string;
@@ -432,6 +450,16 @@ export type LayoutSpacing = {
     columnGap: number;
     groupGap: number;
 };
+
+// @public
+export function layoutTextNode(rawProps: Readonly<Record<string, unknown>>, box: {
+    width: number;
+    height: number;
+}, options?: {
+    measureText?: TextMeasureFn;
+    fallbackName?: string;
+    autoFitSizes?: readonly number[];
+}): TextLayoutResult;
 
 // @public (undocumented)
 export type MediaLayoutRect = Size & {
@@ -756,6 +784,7 @@ export type ResizeInput<Props extends JsonValue> = {
     node: Readonly<BoardNode<Props>>;
     width: number;
     height: number;
+    handle?: ResizeHandle;
 };
 
 // @public (undocumented)
@@ -797,8 +826,17 @@ export function resolveResizeSize<Props extends JsonValue>(node: Readonly<BoardN
 // @public
 export function resolveTextContent(type: string, definition: Pick<NodeTypeDefinition, "textContent"> | undefined): NodeTextContent | undefined;
 
+// @public (undocumented)
+export function resolveTextNoteColors(variant: TextNodeVariant, tone: TextNodeTone, resolver?: TextThemeResolver): TextNoteThemeColors;
+
+// @public (undocumented)
+export function resolveTextTone(props: Readonly<Record<string, unknown>>): TextNodeTone;
+
 // @public
 export function resolveTextureAssetRef(node: Pick<BoardNode, "type" | "assetRefs">, kind?: string): AssetRef | undefined;
+
+// @public
+export function resolveTextVariant(props: Readonly<Record<string, unknown>>): TextNodeVariant;
 
 // @public (undocumented)
 export function rotatedRectBounds(node: BoardNode): WorldBounds;
@@ -883,6 +921,114 @@ export const TEXT_DEFAULTS: {
     readonly minWidth: 48;
 };
 
+// @public
+export const TEXT_NOTE_DEFAULTS: {
+    readonly width: 260;
+    readonly height: 220;
+    readonly minWidth: 120;
+    readonly minHeight: 80;
+    readonly plainMinWidth: 48;
+    readonly padding: 20;
+    readonly borderRadius: 16;
+    readonly lineHeight: 1.4;
+    readonly defaultFontSize: 20;
+    readonly plainFontSize: 26;
+    readonly minFontSize: 12;
+    readonly maxFontSize: 160;
+    readonly autoFitSizes: readonly number[];
+    readonly fontFamily: "Inter, system-ui, -apple-system, \"Segoe UI\", Roboto, \"PingFang SC\", \"Microsoft YaHei\", sans-serif";
+};
+
+// @public (undocumented)
+export const TEXT_NOTE_PALETTES: Readonly<Record<TextNodeTone, Readonly<TextNoteThemeColors>>>;
+
+// @public (undocumented)
+export const TEXT_NOTE_TONES: readonly TextNodeTone[];
+
+// @public (undocumented)
+export type TextLayoutResult = {
+    variant: TextNodeVariant;
+    tone: TextNodeTone;
+    align: TextNodeAlign;
+    autoFit: boolean;
+    fontSize: number;
+    lineHeight: number;
+    lineHeightPx: number;
+    fontFamily: string;
+    fontWeight: string | number;
+    fontStyle: string;
+    padding: number;
+    borderRadius: number;
+    innerWidth: number;
+    innerHeight: number;
+    lines: string[];
+    wrappedText: string;
+    maxLineWidth: number;
+    contentHeight: number;
+    requiredHeight: number;
+    textY: number;
+};
+
+// @public (undocumented)
+export type TextMeasureFn = (text: string, font: {
+    fontSize: number;
+    fontFamily: string;
+    fontWeight: string | number;
+    fontStyle: string;
+}) => number;
+
+// @public (undocumented)
+export type TextNodeAlign = "left" | "center" | "right";
+
+// @public (undocumented)
+export type TextNodeDefinitionOptions = {
+    defaultVariant?: TextNodeVariant;
+    defaultTone?: TextNodeTone;
+    defaultAutoFit?: boolean;
+    measureText?: TextMeasureFn;
+};
+
+// @public (undocumented)
+export type TextNodeProps = {
+    text: string;
+    variant?: TextNodeVariant;
+    tone?: TextNodeTone;
+    align?: TextNodeAlign;
+    autoFit?: boolean;
+    style?: TextNodeStyle;
+};
+
+// @public (undocumented)
+export type TextNodeStyle = {
+    fontSize?: number;
+    lineHeight?: number;
+    fontWeight?: "normal" | "bold" | number;
+    fontStyle?: "normal" | "italic";
+    fontFamily?: string;
+    fill?: string | number;
+    backgroundColor?: string | number;
+    borderColor?: string | number;
+    borderRadius?: number;
+    padding?: number;
+    wordWrap?: boolean;
+    breakWords?: boolean;
+    align?: TextNodeAlign;
+};
+
+// @public (undocumented)
+export type TextNodeTone = "yellow" | "blue" | "green" | "pink" | "purple" | "neutral";
+
+// @public (undocumented)
+export type TextNodeVariant = "note" | "plain";
+
+// @public (undocumented)
+export type TextNoteThemeColors = {
+    background: string;
+    border: string;
+    text: string;
+    skeleton: string;
+};
+
 // @public (undocumented)
 export type TextSizeOptions = {
     fontSize?: number;
@@ -891,8 +1037,18 @@ export type TextSizeOptions = {
     maxWidth?: number;
 };
 
+// @public (undocumented)
+export type TextThemeResolver = (variant: TextNodeVariant, tone: TextNodeTone) => TextNoteThemeColors;
+
 // @public
 export const TEXTURE_REF_ROLES: Readonly<Record<RenderAssetKind, readonly string[]>>;
+
+// @public (undocumented)
+export type TextWrapResult = {
+    lines: string[];
+    hardBroken: boolean;
+    maxLineWidth: number;
+};
 
 // @public (undocumented)
 export class TransactionConflictError extends PixiBoardCoreError {
@@ -950,6 +1106,14 @@ export type WorldBounds = {
     maxX: number;
     maxY: number;
 };
+
+// @public (undocumented)
+export function wrapTextLines(text: string, maxWidth: number, font: {
+    fontSize: number;
+    fontFamily: string;
+    fontWeight: string | number;
+    fontStyle: string;
+}, measureText?: TextMeasureFn): TextWrapResult;
 
 // (No @packageDocumentation comment for this package)
 

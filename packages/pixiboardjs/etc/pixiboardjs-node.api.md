@@ -365,8 +365,12 @@ export function createPixiBoard(options?: PixiBoardOptions): Promise<PixiBoard>;
 export function createPreviewSpec(node: PreviewNode, options?: PreviewSpecOptions): PreviewSpec;
 
 // @public (undocumented)
+export function createTextNodeDefinition(options?: TextNodeDefinitionOptions): CustomNodeDataDefinition<TextNodeProps>;
+
+// @public (undocumented)
 export type CustomDisplayFactory = {
     createContainer(): CustomDisplayObject;
+    createGraphics?(): CustomDisplayObject;
     createRect?(width: number, height: number, fill: number | string): CustomDisplayObject;
     createText?(text: string, style?: Record<string, unknown>): CustomDisplayObject;
 };
@@ -462,6 +466,7 @@ export type CustomResizePolicy<Props extends JsonValue> = {
         node: Readonly<BoardNode<Props>>;
         width: number;
         height: number;
+        handle?: ResizeHandle;
     }): BoardNodePatch<Props>;
 };
 
@@ -475,6 +480,9 @@ export type CustomTextureLease = {
 
 // @public (undocumented)
 export const DEFAULT_LAYOUT_SPACING: Readonly<LayoutSpacing>;
+
+// @public
+export const defaultMeasureText: TextMeasureFn;
 
 // @public (undocumented)
 export type DocumentLoadOptions = {
@@ -610,6 +618,16 @@ export type LayoutSpacing = {
     columnGap: number;
     groupGap: number;
 };
+
+// @public
+export function layoutTextNode(rawProps: Readonly<Record<string, unknown>>, box: {
+    width: number;
+    height: number;
+}, options?: {
+    measureText?: TextMeasureFn;
+    fallbackName?: string;
+    autoFitSizes?: readonly number[];
+}): TextLayoutResult;
 
 // @public
 type MediaMetadata_2 = {
@@ -861,6 +879,11 @@ export interface PixiBoard {
     };
     // (undocumented)
     readonly state: BoardLifecycleState;
+    readonly text: {
+        getTheme(): TextThemeResolver | undefined;
+        setTheme(resolver: TextThemeResolver | undefined): void;
+        setEditingNode(nodeId: string | undefined): void;
+    };
     // (undocumented)
     transaction<Result>(label: string, operation: () => Result, options?: TransactionOptions): Result;
     readonly transform: {
@@ -1067,6 +1090,7 @@ export type PublicNodeTypeDefinition<Props extends JsonValue = JsonValue, State 
 // @public (undocumented)
 export type PublicRendererOptions = {
     registry?: CustomNodeRendererRegistry;
+    textTheme?: TextThemeResolver;
     [key: string]: unknown;
 };
 
@@ -1111,8 +1135,17 @@ export type ResizeObserverPort = {
     disconnect(): void;
 };
 
+// @public (undocumented)
+export function resolveTextNoteColors(variant: TextNodeVariant, tone: TextNodeTone, resolver?: TextThemeResolver): TextNoteThemeColors;
+
+// @public (undocumented)
+export function resolveTextTone(props: Readonly<Record<string, unknown>>): TextNodeTone;
+
 // @public
 export function resolveTextureAssetRef(node: Pick<BoardNode, "type" | "assetRefs">, kind?: string): AssetRef | undefined;
+
+// @public
+export function resolveTextVariant(props: Readonly<Record<string, unknown>>): TextNodeVariant;
 
 // @public (undocumented)
 export type RuntimeRenderer = {
@@ -1123,6 +1156,8 @@ export type RuntimeRenderer = {
     setVisibleBounds?(bounds: WorldBounds | undefined, scale?: number): Promise<void>;
     visibleNodeIds?(): ReadonlySet<string> | undefined;
     refreshRegisteredTypes?(): Promise<void>;
+    setEditingTextNode?(nodeId: string | undefined): void;
+    setTextTheme?(theme: TextThemeResolver | undefined): void;
     destroy(): Promise<void>;
 };
 
@@ -1201,12 +1236,130 @@ export const TEXT_DEFAULTS: {
     readonly minWidth: 48;
 };
 
+// @public
+export const TEXT_NOTE_DEFAULTS: {
+    readonly width: 260;
+    readonly height: 220;
+    readonly minWidth: 120;
+    readonly minHeight: 80;
+    readonly plainMinWidth: 48;
+    readonly padding: 20;
+    readonly borderRadius: 16;
+    readonly lineHeight: 1.4;
+    readonly defaultFontSize: 20;
+    readonly plainFontSize: 26;
+    readonly minFontSize: 12;
+    readonly maxFontSize: 160;
+    readonly autoFitSizes: readonly number[];
+    readonly fontFamily: "Inter, system-ui, -apple-system, \"Segoe UI\", Roboto, \"PingFang SC\", \"Microsoft YaHei\", sans-serif";
+};
+
+// @public (undocumented)
+export const TEXT_NOTE_PALETTES: Readonly<Record<TextNodeTone, Readonly<TextNoteThemeColors>>>;
+
+// @public (undocumented)
+export const TEXT_NOTE_TONES: readonly TextNodeTone[];
+
+// @public (undocumented)
+export type TextLayoutResult = {
+    variant: TextNodeVariant;
+    tone: TextNodeTone;
+    align: TextNodeAlign;
+    autoFit: boolean;
+    fontSize: number;
+    lineHeight: number;
+    lineHeightPx: number;
+    fontFamily: string;
+    fontWeight: string | number;
+    fontStyle: string;
+    padding: number;
+    borderRadius: number;
+    innerWidth: number;
+    innerHeight: number;
+    lines: string[];
+    wrappedText: string;
+    maxLineWidth: number;
+    contentHeight: number;
+    requiredHeight: number;
+    textY: number;
+};
+
+// @public (undocumented)
+export type TextMeasureFn = (text: string, font: {
+    fontSize: number;
+    fontFamily: string;
+    fontWeight: string | number;
+    fontStyle: string;
+}) => number;
+
+// @public (undocumented)
+export type TextNodeAlign = "left" | "center" | "right";
+
+// @public (undocumented)
+export type TextNodeDefinitionOptions = {
+    defaultVariant?: TextNodeVariant;
+    defaultTone?: TextNodeTone;
+    defaultAutoFit?: boolean;
+    measureText?: TextMeasureFn;
+};
+
+// @public (undocumented)
+export type TextNodeProps = {
+    text: string;
+    variant?: TextNodeVariant;
+    tone?: TextNodeTone;
+    align?: TextNodeAlign;
+    autoFit?: boolean;
+    style?: TextNodeStyle;
+};
+
+// @public (undocumented)
+export type TextNodeStyle = {
+    fontSize?: number;
+    lineHeight?: number;
+    fontWeight?: "normal" | "bold" | number;
+    fontStyle?: "normal" | "italic";
+    fontFamily?: string;
+    fill?: string | number;
+    backgroundColor?: string | number;
+    borderColor?: string | number;
+    borderRadius?: number;
+    padding?: number;
+    wordWrap?: boolean;
+    breakWords?: boolean;
+    align?: TextNodeAlign;
+};
+
+// @public (undocumented)
+export type TextNodeTone = "yellow" | "blue" | "green" | "pink" | "purple" | "neutral";
+
+// @public (undocumented)
+export type TextNodeVariant = "note" | "plain";
+
+// @public (undocumented)
+export type TextNoteThemeColors = {
+    background: string;
+    border: string;
+    text: string;
+    skeleton: string;
+};
+
 // @public (undocumented)
 export type TextSizeOptions = {
     fontSize?: number;
     lineHeight?: number;
     width?: number;
     maxWidth?: number;
+};
+
+// @public (undocumented)
+export type TextThemeResolver = (variant: TextNodeVariant, tone: TextNodeTone) => TextNoteThemeColors;
+
+// @public (undocumented)
+export type TextWrapResult = {
+    lines: string[];
+    hardBroken: boolean;
+    maxLineWidth: number;
 };
 
 // @public (undocumented)
@@ -1293,28 +1446,36 @@ export type WorldBounds = {
     maxY: number;
 };
 
+// @public (undocumented)
+export function wrapTextLines(text: string, maxWidth: number, font: {
+    fontSize: number;
+    fontFamily: string;
+    fontWeight: string | number;
+    fontStyle: string;
+}, measureText?: TextMeasureFn): TextWrapResult;
+
 // Warnings were encountered during analysis:
 //
-// dist/types-9dezlU-N.d.ts:39:5 - (ae-forgotten-export) The symbol "ConnectionStyle" needs to be exported by the entry point node.d.ts
-// dist/types-9dezlU-N.d.ts:42:5 - (ae-forgotten-export) The symbol "ConnectionCurve" needs to be exported by the entry point node.d.ts
-// dist/types-9dezlU-N.d.ts:228:5 - (ae-forgotten-export) The symbol "BoardCoreOptions" needs to be exported by the entry point node.d.ts
-// dist/types-9dezlU-N.d.ts:231:5 - (ae-forgotten-export) The symbol "PreviewService" needs to be exported by the entry point node.d.ts
-// dist/types-9dezlU-N.d.ts:232:5 - (ae-forgotten-export) The symbol "CaptureService" needs to be exported by the entry point node.d.ts
-// dist/types-XNGlEQKO.d.ts:210:9 - (ae-forgotten-export) The symbol "NodeTypeDescription" needs to be exported by the entry point node.d.ts
-// dist/types-XNGlEQKO.d.ts:214:9 - (ae-forgotten-export) The symbol "DocumentLoadOptions_2" needs to be exported by the entry point node.d.ts
-// dist/types-XNGlEQKO.d.ts:214:9 - (ae-forgotten-export) The symbol "WriteOptions" needs to be exported by the entry point node.d.ts
-// dist/types-XNGlEQKO.d.ts:217:13 - (ae-forgotten-export) The symbol "BoardChangeSet" needs to be exported by the entry point node.d.ts
-// dist/types-XNGlEQKO.d.ts:223:9 - (ae-forgotten-export) The symbol "ReadNodesInput" needs to be exported by the entry point node.d.ts
-// dist/types-XNGlEQKO.d.ts:223:9 - (ae-forgotten-export) The symbol "ReadNodesResult" needs to be exported by the entry point node.d.ts
-// dist/types-XNGlEQKO.d.ts:224:9 - (ae-forgotten-export) The symbol "NodeWriteBatch" needs to be exported by the entry point node.d.ts
-// dist/types-XNGlEQKO.d.ts:224:9 - (ae-forgotten-export) The symbol "WriteResult" needs to be exported by the entry point node.d.ts
-// dist/types-XNGlEQKO.d.ts:225:13 - (ae-forgotten-export) The symbol "CreateNodeInput" needs to be exported by the entry point node.d.ts
-// dist/types-XNGlEQKO.d.ts:229:13 - (ae-forgotten-export) The symbol "UpdateNodeInput" needs to be exported by the entry point node.d.ts
-// dist/types-XNGlEQKO.d.ts:245:13 - (ae-forgotten-export) The symbol "ConnectionInput" needs to be exported by the entry point node.d.ts
-// dist/types-XNGlEQKO.d.ts:252:9 - (ae-forgotten-export) The symbol "ReadAssetsResult" needs to be exported by the entry point node.d.ts
-// dist/types-XNGlEQKO.d.ts:259:13 - (ae-forgotten-export) The symbol "AssetRecord" needs to be exported by the entry point node.d.ts
-// dist/types-XNGlEQKO.d.ts:265:9 - (ae-forgotten-export) The symbol "ReadTextResult" needs to be exported by the entry point node.d.ts
-// dist/types-XNGlEQKO.d.ts:291:9 - (ae-forgotten-export) The symbol "PreviewResult" needs to be exported by the entry point node.d.ts
+// dist/types-BC2KLGKQ.d.ts:39:5 - (ae-forgotten-export) The symbol "ConnectionStyle" needs to be exported by the entry point node.d.ts
+// dist/types-BC2KLGKQ.d.ts:42:5 - (ae-forgotten-export) The symbol "ConnectionCurve" needs to be exported by the entry point node.d.ts
+// dist/types-BC2KLGKQ.d.ts:233:5 - (ae-forgotten-export) The symbol "BoardCoreOptions" needs to be exported by the entry point node.d.ts
+// dist/types-BC2KLGKQ.d.ts:236:5 - (ae-forgotten-export) The symbol "PreviewService" needs to be exported by the entry point node.d.ts
+// dist/types-BC2KLGKQ.d.ts:237:5 - (ae-forgotten-export) The symbol "CaptureService" needs to be exported by the entry point node.d.ts
+// dist/types-ehI05gzR.d.ts:210:9 - (ae-forgotten-export) The symbol "NodeTypeDescription" needs to be exported by the entry point node.d.ts
+// dist/types-ehI05gzR.d.ts:214:9 - (ae-forgotten-export) The symbol "DocumentLoadOptions_2" needs to be exported by the entry point node.d.ts
+// dist/types-ehI05gzR.d.ts:214:9 - (ae-forgotten-export) The symbol "WriteOptions" needs to be exported by the entry point node.d.ts
+// dist/types-ehI05gzR.d.ts:217:13 - (ae-forgotten-export) The symbol "BoardChangeSet" needs to be exported by the entry point node.d.ts
+// dist/types-ehI05gzR.d.ts:223:9 - (ae-forgotten-export) The symbol "ReadNodesInput" needs to be exported by the entry point node.d.ts
+// dist/types-ehI05gzR.d.ts:223:9 - (ae-forgotten-export) The symbol "ReadNodesResult" needs to be exported by the entry point node.d.ts
+// dist/types-ehI05gzR.d.ts:224:9 - (ae-forgotten-export) The symbol "NodeWriteBatch" needs to be exported by the entry point node.d.ts
+// dist/types-ehI05gzR.d.ts:224:9 - (ae-forgotten-export) The symbol "WriteResult" needs to be exported by the entry point node.d.ts
+// dist/types-ehI05gzR.d.ts:225:13 - (ae-forgotten-export) The symbol "CreateNodeInput" needs to be exported by the entry point node.d.ts
+// dist/types-ehI05gzR.d.ts:229:13 - (ae-forgotten-export) The symbol "UpdateNodeInput" needs to be exported by the entry point node.d.ts
+// dist/types-ehI05gzR.d.ts:245:13 - (ae-forgotten-export) The symbol "ConnectionInput" needs to be exported by the entry point node.d.ts
+// dist/types-ehI05gzR.d.ts:252:9 - (ae-forgotten-export) The symbol "ReadAssetsResult" needs to be exported by the entry point node.d.ts
+// dist/types-ehI05gzR.d.ts:259:13 - (ae-forgotten-export) The symbol "AssetRecord" needs to be exported by the entry point node.d.ts
+// dist/types-ehI05gzR.d.ts:265:9 - (ae-forgotten-export) The symbol "ReadTextResult" needs to be exported by the entry point node.d.ts
+// dist/types-ehI05gzR.d.ts:291:9 - (ae-forgotten-export) The symbol "PreviewResult" needs to be exported by the entry point node.d.ts
 
 // (No @packageDocumentation comment for this package)
 

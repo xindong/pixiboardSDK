@@ -2,6 +2,7 @@ import { animateViewport, systemPrefersReducedMotion } from "./viewport-animatio
 import {
   BoardCore,
   collectSnapTargets,
+  createTextNodeDefinition as createCoreTextNodeDefinition,
   gridSizeAt,
   NodeNotFoundError,
   type BoardChangeEvent,
@@ -11,6 +12,9 @@ import {
   type JsonValue,
   type NodeTypeDefinition as InternalNodeTypeDefinition,
   type SnapTargets,
+  type TextNodeDefinitionOptions,
+  type TextNodeProps,
+  type TextThemeResolver,
   type WorldBounds,
 } from "@pixi-board/core";
 import {
@@ -32,6 +36,7 @@ import { TransformController } from "./transform";
 import type {
   BoardLifecycleState,
   CaptureInput,
+  CustomNodeDataDefinition,
   CustomNodeRendererRegistry,
   MotionPreference,
   NodeQuery,
@@ -60,6 +65,15 @@ export {
   rectsBounds,
   rectsOverlap,
   TEXT_DEFAULTS,
+  TEXT_NOTE_DEFAULTS,
+  TEXT_NOTE_PALETTES,
+  TEXT_NOTE_TONES,
+  defaultMeasureText,
+  layoutTextNode,
+  resolveTextNoteColors,
+  resolveTextTone,
+  resolveTextVariant,
+  wrapTextLines,
   collectSnapTargets,
   GRID_DEFAULTS,
   gridSizeAt,
@@ -72,6 +86,17 @@ export {
   type SnapLine,
   type SnapResult,
   type SnapTargets,
+  type TextLayoutResult,
+  type TextMeasureFn,
+  type TextNodeAlign,
+  type TextNodeDefinitionOptions,
+  type TextNodeProps,
+  type TextNodeStyle,
+  type TextNodeTone,
+  type TextNodeVariant,
+  type TextNoteThemeColors,
+  type TextThemeResolver,
+  type TextWrapResult,
   type BoardConnection,
   type BoardConnectionCreateInput,
   type LayeredBlock,
@@ -116,6 +141,12 @@ export {
   CapabilityUnavailableError,
   PermissionDeniedError,
 } from "@pixi-board/capabilities";
+
+export function createTextNodeDefinition(
+  options?: TextNodeDefinitionOptions,
+): CustomNodeDataDefinition<TextNodeProps> {
+  return createCoreTextNodeDefinition(options) as unknown as CustomNodeDataDefinition<TextNodeProps>;
+}
 
 type Listener = (event: never) => void;
 let focusedBoard: PixiBoardFacade | undefined;
@@ -236,9 +267,12 @@ class PixiBoardFacade implements PixiBoard {
   readonly connections: PixiBoard["connections"];
   readonly snapping: PixiBoard["snapping"];
   readonly motion: PixiBoard["motion"];
+  readonly text: PixiBoard["text"];
 
   private snappingState: SnappingState;
   private motionPreference: MotionPreference;
+  private textTheme?: TextThemeResolver;
+  private editingTextNodeId?: string;
   private lifecycle: BoardLifecycleState = "created";
   private viewportAnimation?: { cancel(): void };
   private readonly abortController = new AbortController();
@@ -317,6 +351,23 @@ class PixiBoardFacade implements PixiBoard {
     };
     this.snappingState = resolveSnapping({ mode: "none", threshold: DEFAULT_SNAP_THRESHOLD, gridSize: (scale: number) => gridSizeAt(scale) }, options.snapping ?? {});
     this.motionPreference = resolveMotion(options.motion ?? "system");
+    this.textTheme = options.renderer?.textTheme;
+    this.text = {
+      getTheme: () => {
+        this.assertAlive();
+        return this.textTheme;
+      },
+      setTheme: (resolver) => {
+        this.assertAlive();
+        this.textTheme = resolver;
+        this.renderer?.setTextTheme?.(resolver);
+      },
+      setEditingNode: (nodeId) => {
+        if (this.signal.aborted) return;
+        this.editingTextNodeId = nodeId;
+        this.renderer?.setEditingTextNode?.(nodeId);
+      },
+    };
     this.transformController = new TransformController({
       selection: () => this.core.selection.get(),
       getNode: (nodeId) => this.core.nodes.get(nodeId),
@@ -581,10 +632,11 @@ class PixiBoardFacade implements PixiBoard {
     if (this.signal.aborted) return;
     if (!this.options.headless && this.options.container) {
       const factory = this.options.rendererFactory ?? ((rendererOptions) => new PixiBoardRenderer(rendererOptions as unknown as InternalRendererOptions));
-      const renderer = factory({ ...this.options.renderer, nodeTypes: this.core.nodeTypes });
+      const renderer = factory({ ...this.options.renderer, textTheme: this.textTheme, nodeTypes: this.core.nodeTypes });
       await renderer.init();
       if (this.signal.aborted) { await renderer.destroy(); return; }
       this.renderer = renderer;
+      if (this.editingTextNodeId !== undefined) renderer.setEditingTextNode?.(this.editingTextNodeId);
       // Before the first rebuild, so the initial scene only builds views for
       // what is actually on screen instead of the whole document.
       await this.syncVisibleBounds();

@@ -165,7 +165,7 @@ export function resolveResizeSize<Props extends JsonValue>(
 
   let patch: BoardNodePatch<Props> = {};
   if (mode === "custom" && policy?.mode === "custom") {
-    patch = policy.resize({ node, width, height });
+    patch = policy.resize({ node, width, height, handle: request.handle });
     // The policy owns the final size; it may snap, quantize or refuse it.
     if (typeof patch.width === "number") width = Math.max(patch.width, 0);
     if (typeof patch.height === "number") height = Math.max(patch.height, 0);

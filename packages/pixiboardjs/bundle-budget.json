@@ -9,6 +9,6 @@
     "dist/agent-tools.js": 40000,
     "dist/agent-tools-schemas.js": 10000,
     "dist/plugin.js": 10000,
-    "dist/chunk-*.js": 250000
+    "dist/chunk-*.js": 290000
   }
 }

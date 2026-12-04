@@ -36,6 +36,7 @@
     "single-public-package",
     "site-import-model-preview-fixes",
     "snapping-motion-grid",
+    "text-sticky-node",
     "viewport-virtualization-lod"
   ]
 }
