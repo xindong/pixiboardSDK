@@ -4,7 +4,10 @@ import {
   attachDomTransformer,
   attachLabelOverlay,
   attachSelectionOverlay,
+  attachTextEditor,
   createPixiBoard,
+  createTextNodeDefinition,
+  TEXT_NOTE_DEFAULTS,
   type BoardConnection,
   type ConnectionsController,
   type CustomDisplayObject,
@@ -13,6 +16,8 @@ import {
   type DomTransformer,
   type PixiBoard,
   type RuntimeRenderer,
+  type TextEditorController,
+  type TextNodeProps,
 } from "pixiboardjs/browser";
 import { fitMediaRect, NodeTypeRegistry, type AssetRef, type BoardDocument, type BoardNode, type ContentFit } from "pixiboardjs/core";
 import { createPixiApplicationFactory, loadPixiRuntime, PixiBoardRenderer } from "@pixi-board/renderer-pixi";
@@ -110,8 +115,8 @@ type StageLike = {
 };
 
 type RectProps = { fill: number };
-type TextProps = { text: string; style?: Record<string, string | number | boolean | null> };
-const TEXT_STYLE_DEFAULTS = { fill: 0x111827, fontFamily: "Arial, sans-serif", fontSize: 16 } as const;
+type TextProps = TextNodeProps;
+let activeTextEditor: TextEditorController | undefined;
 
 const rectTypeDefinition: CustomNodeDefinition<RectProps> = {
   type: "rect",
@@ -126,24 +131,11 @@ const rectTypeDefinition: CustomNodeDefinition<RectProps> = {
   },
 };
 
-const textTypeDefinition: CustomNodeDefinition<TextProps> = {
-  type: "text",
-  version: 1,
-  defaults: { text: "" },
-  // Resizing is proportional by default; Command/Ctrl temporarily unlocks
-  // freeform sizing during the gesture.
-  resize: { mode: "free" },
-  validate(value): TextProps {
-    const candidate = (value ?? {}) as Partial<TextProps>;
-    return {
-      text: typeof candidate.text === "string" ? candidate.text : "",
-      ...(candidate.style ? { style: candidate.style } : {}),
-    };
-  },
-  getBounds(node) {
-    return { minX: node.x, minY: node.y, maxX: node.x + node.width, maxY: node.y + node.height };
-  },
-};
+const textTypeDefinition = createTextNodeDefinition({
+  defaultVariant: "note",
+  defaultTone: "yellow",
+  defaultAutoFit: true,
+});
 
 type MediaProps = PreviewImportState & {
   name: string;
@@ -446,6 +438,11 @@ async function main(): Promise<void> {
   if (application) host.appendChild(application.canvas);
 
   activeBoard = board;
+  activeTextEditor?.destroy();
+  activeTextEditor = attachTextEditor(board, {
+    container: textEditorOverlay,
+    ariaLabel: "编辑文字节点",
+  });
   let spacePanning = false;
   const transformer = wireSelectionOverlay(board);
   const resyncMediaBadges = wireMediaBadges(board);
@@ -655,15 +652,19 @@ function wireToolbar(board: PixiBoard, resyncMediaBadges: () => void): void {
     const centerWorld = board.viewport.toWorld({ x: host.clientWidth / 2, y: host.clientHeight / 2 });
     switch (action) {
       case "add-text": {
-        const width = 220;
-        const props: TextProps = { text: "新文本节点", style: { ...TEXT_STYLE_DEFAULTS } };
-        board.nodes.create({
+        const width = TEXT_NOTE_DEFAULTS.width;
+        const height = TEXT_NOTE_DEFAULTS.height;
+        const props: TextProps = { text: "新便签", variant: "note", tone: "yellow", align: "left", autoFit: true };
+        void board.nodes.create({
           type: "text",
-          x: centerWorld.x - 80,
-          y: centerWorld.y,
+          x: centerWorld.x - width / 2,
+          y: centerWorld.y - height / 2,
           width,
-          height: textNodeHeight(props, width),
+          height,
           props,
+        }).then((created) => {
+          board.selection.set([created.id]);
+          window.requestAnimationFrame(() => activeTextEditor?.open(created.id, { selectAll: true }));
         });
         break;
       }
@@ -2572,7 +2573,7 @@ function wirePointerInteractions(
           // immediately blur and remove it again.
           if (host.hasPointerCapture(event.pointerId)) host.releasePointerCapture(event.pointerId);
           event.preventDefault();
-          window.requestAnimationFrame(() => beginTextEdit(board, hitId));
+          window.requestAnimationFrame(() => activeTextEditor?.open(hitId, { selectAll: true }));
         } else {
           if (host.hasPointerCapture(event.pointerId)) host.releasePointerCapture(event.pointerId);
           event.preventDefault();
@@ -2789,172 +2790,6 @@ function handleKeyboard(event: KeyboardEvent): void {
     event.preventDefault();
     deleteSelection(boardInstance);
   }
-}
-
-function textNodeHeight(props: TextProps, width: number): number {
-  const fontSize = typeof props.style?.fontSize === "number" ? props.style.fontSize : 16;
-  const lineHeight = typeof props.style?.lineHeight === "number"
-    ? props.style.lineHeight
-    : fontSize * 1.25;
-  const text = props.text || " ";
-  const context = textMeasurementContext();
-  if (context) context.font = canvasFont(props.style, fontSize);
-  const letterSpacing = typeof props.style?.letterSpacing === "number" ? props.style.letterSpacing : 0;
-  const lineCount = text.split(/\r?\n/).reduce((count, line) => {
-    let lines = 1;
-    let occupied = 0;
-    for (const character of Array.from(line)) {
-      // Measuring one glyph at a time is intentionally conservative: it does
-      // not subtract negative kerning pairs, so the resulting node may be a
-      // little taller but cannot leave rendered Pixi text outside hit bounds.
-      const measured = context?.measureText(character).width;
-      const measuredWidth = typeof measured === "number" && Number.isFinite(measured) ? measured : fontSize;
-      const advance = Math.max(measuredWidth + letterSpacing, fontSize * 0.25);
-      if (occupied > 0 && occupied + advance > Math.max(width, 1)) {
-        lines += 1;
-        occupied = advance;
-      } else {
-        occupied += advance;
-      }
-    }
-    return count + lines;
-  }, 0);
-  return Math.max(lineHeight, Math.ceil(lineCount * lineHeight));
-}
-
-let measurementContext: CanvasRenderingContext2D | null | undefined;
-
-function textMeasurementContext(): CanvasRenderingContext2D | undefined {
-  if (measurementContext === undefined) {
-    measurementContext = document.createElement("canvas").getContext("2d");
-  }
-  return measurementContext ?? undefined;
-}
-
-function canvasFont(style: TextProps["style"], fontSize: number): string {
-  const fontStyle = textFontStyle(style);
-  const fontWeight = textFontWeight(style);
-  const fontFamily = textFontFamily(style);
-  return `${fontStyle} ${fontWeight} ${fontSize}px ${fontFamily}`;
-}
-
-function textFontStyle(style: TextProps["style"]): string {
-  return typeof style?.fontStyle === "string" ? style.fontStyle : "normal";
-}
-
-function textFontWeight(style: TextProps["style"]): string | number {
-  return typeof style?.fontWeight === "string" || typeof style?.fontWeight === "number" ? style.fontWeight : "normal";
-}
-
-function textFontFamily(style: TextProps["style"]): string {
-  return typeof style?.fontFamily === "string" ? style.fontFamily : "Arial, sans-serif";
-}
-
-function textCssColor(style: TextProps["style"]): string {
-  const fill = style?.fill;
-  if (typeof fill === "string") return fill;
-  if (typeof fill === "number" && Number.isFinite(fill)) return `#${Math.max(0, Math.round(fill)).toString(16).padStart(6, "0")}`;
-  return "#e8edf4";
-}
-
-function textLineHeight(style: TextProps["style"], fontSize: number): number {
-  return typeof style?.lineHeight === "number" ? style.lineHeight : fontSize * 1.25;
-}
-
-function beginTextEdit(board: PixiBoard, nodeId: string): void {
-  const node = board.nodes.get<TextProps>(nodeId);
-  if (!node || node.type !== "text") return;
-
-  const existing = textEditorOverlay.querySelector<HTMLTextAreaElement>("textarea[data-node-id]");
-  existing?.blur();
-
-  const editor = document.createElement("textarea");
-  editor.dataset.nodeId = nodeId;
-  editor.className = "text-node-editor";
-  editor.value = node.props.text;
-  editor.wrap = "soft";
-  editor.spellcheck = false;
-  editor.setAttribute("aria-label", "编辑文字节点");
-  editor.style.width = `${Math.max(80, board.viewport.get().scale * node.width)}px`;
-  editor.style.height = `${Math.max(1, board.viewport.get().scale * node.height)}px`;
-
-  const place = () => {
-    const current = board.nodes.get<TextProps>(nodeId);
-    if (!current) return;
-    const screen = board.viewport.toScreen({ x: current.x, y: current.y });
-    const scale = board.viewport.get().scale;
-    editor.style.left = `${screen.x}px`;
-    editor.style.top = `${screen.y}px`;
-    editor.style.width = `${Math.max(80, scale * current.width)}px`;
-    const minHeight = Math.max(1, scale * current.height);
-    editor.style.minHeight = `${minHeight}px`;
-    editor.style.height = `${minHeight}px`;
-    const fontSize = Number(current.props.style?.fontSize ?? 16);
-    const scaledFontSize = Math.max(1, scale * fontSize);
-    editor.style.fontSize = `${scaledFontSize}px`;
-    editor.style.fontFamily = textFontFamily(current.props.style);
-    editor.style.fontStyle = textFontStyle(current.props.style);
-    editor.style.fontWeight = String(textFontWeight(current.props.style));
-    editor.style.color = textCssColor(current.props.style);
-    editor.style.lineHeight = `${Math.max(1, scale * textLineHeight(current.props.style, fontSize))}px`;
-    window.requestAnimationFrame(() => {
-      if (!editor.isConnected) return;
-      editor.style.height = "0";
-      editor.style.height = `${Math.max(scale * current.height, editor.scrollHeight)}px`;
-    });
-  };
-
-  let cancelled = false;
-  const finish = (save: boolean) => {
-    if (editor.dataset.done === "true") return;
-    editor.dataset.done = "true";
-    if (save && !cancelled) {
-      const current = board.nodes.get<TextProps>(nodeId);
-      const text = editor.value.replace(/\r\n/g, "\n");
-      if (current && text !== current.props.text) {
-        const height = textNodeHeight({ ...current.props, text }, current.width);
-        board.transaction("Edit text", () => {
-          board.nodes.update<TextProps>(nodeId, { height, props: { ...current.props, text } });
-        }, { origin: "ui" });
-      }
-    }
-    editor.remove();
-    board.focus();
-  };
-
-  editor.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      cancelled = true;
-      finish(false);
-    } else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-      event.preventDefault();
-      finish(true);
-    }
-  });
-  editor.addEventListener("blur", () => finish(true));
-  editor.addEventListener("input", () => {
-    const current = board.nodes.get<TextProps>(nodeId);
-    const minHeight = current ? Math.max(1, board.viewport.get().scale * current.height) : 1;
-    editor.style.minHeight = `${minHeight}px`;
-    editor.style.height = "0";
-    editor.style.height = `${Math.max(minHeight, editor.scrollHeight)}px`;
-  });
-  editor.addEventListener("pointerdown", (event) => event.stopPropagation());
-  editor.addEventListener("wheel", (event) => event.stopPropagation(), { passive: true });
-  textEditorOverlay.appendChild(editor);
-  place();
-  const updatePosition = () => place();
-  const disposeViewport = board.on("viewport:change", updatePosition);
-  const disposeChange = board.on("change", updatePosition);
-  const originalRemove = editor.remove.bind(editor);
-  editor.remove = () => {
-    disposeViewport();
-    disposeChange();
-    originalRemove();
-  };
-  editor.focus();
-  editor.select();
 }
 
 function hitTestTopmost(board: PixiBoard, worldPoint: { x: number; y: number }): string | undefined {

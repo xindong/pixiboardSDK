@@ -22,6 +22,7 @@ import type {
   Point,
   ResizeHandle,
   SnapGuide,
+  TextThemeResolver,
   TransactionOptions,
   ViewportSnapshot,
   WorldBounds,
@@ -109,6 +110,8 @@ export type RuntimeRenderer = {
    */
   visibleNodeIds?(): ReadonlySet<string> | undefined;
   refreshRegisteredTypes?(): Promise<void>;
+  setEditingTextNode?(nodeId: string | undefined): void;
+  setTextTheme?(theme: TextThemeResolver | undefined): void;
   destroy(): Promise<void>;
 };
 
@@ -128,6 +131,7 @@ export type CustomDisplayObject = {
 
 export type CustomDisplayFactory = {
   createContainer(): CustomDisplayObject;
+  createGraphics?(): CustomDisplayObject;
   createRect?(width: number, height: number, fill: number | string): CustomDisplayObject;
   createText?(text: string, style?: Record<string, unknown>): CustomDisplayObject;
 };
@@ -171,7 +175,7 @@ export type CustomResizePolicy<Props extends JsonValue> =
   | { mode: "free" }
   | { mode: "aspect-ratio"; ratio?: number }
   | { mode: "fixed" }
-  | { mode: "custom"; resize(input: { node: Readonly<BoardNode<Props>>; width: number; height: number }): BoardNodePatch<Props> };
+  | { mode: "custom"; resize(input: { node: Readonly<BoardNode<Props>>; width: number; height: number; handle?: ResizeHandle }): BoardNodePatch<Props> };
 
 export type CustomNodeDefinition<Props extends JsonValue = JsonValue, State = unknown> = {
   type: string;
@@ -196,6 +200,7 @@ export type CustomNodeRendererRegistry = {
 
 export type PublicRendererOptions = {
   registry?: CustomNodeRendererRegistry;
+  textTheme?: TextThemeResolver;
   [key: string]: unknown;
 };
 
@@ -438,6 +443,12 @@ export interface PixiBoard {
     /** True when animations should be skipped right now. */
     reduced(): boolean;
     onChange(listener: (event: MotionChangeEvent) => void): () => void;
+  };
+  /** Built-in sticky-note / text node theme and inline-editing coordination (ADR 0022). */
+  readonly text: {
+    getTheme(): TextThemeResolver | undefined;
+    setTheme(resolver: TextThemeResolver | undefined): void;
+    setEditingNode(nodeId: string | undefined): void;
   };
   readonly nodeTypes: {
     register<Props extends JsonValue, State = unknown>(

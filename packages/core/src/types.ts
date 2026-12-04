@@ -145,6 +145,8 @@ export type ResizeInput<Props extends JsonValue> = {
   node: Readonly<BoardNode<Props>>;
   width: number;
   height: number;
+  /** The selection handle being dragged, when the resize came from a handle gesture. */
+  handle?: ResizeHandle;
 };
 
 /** The eight selection control points, named after compass directions. */

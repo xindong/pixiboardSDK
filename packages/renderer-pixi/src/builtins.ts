@@ -1,16 +1,34 @@
 import {
   fitMediaRect,
+  layoutTextNode,
   readIntrinsicSize,
+  resolveTextNoteColors,
   resolveTextureAssetRef,
   rotatedRectBounds,
-  TEXT_DEFAULTS,
   type AssetRef,
   type BoardNode,
   type ContentFit,
   type JsonValue,
+  type TextLayoutResult,
+  type TextThemeResolver,
 } from "@pixi-board/core";
 import type { NodeRendererRegistry } from "./registry";
-import type { PixiDisplayObject, PixiNodeRenderer, PixiNodeView, TextureLease } from "./types";
+import type { PixiDisplayObject, PixiGraphicsObject, PixiNodeRenderer, PixiNodeRendererContext, PixiNodeView, TextureLease } from "./types";
+
+export type BuiltinRendererOptions = {
+  getTextTheme?: () => TextThemeResolver | undefined;
+  isEditingTextNode?: (nodeId: string) => boolean;
+};
+
+type TextViewState = {
+  bg?: PixiGraphicsObject;
+  text?: PixiDisplayObject;
+  skeleton?: PixiGraphicsObject;
+  lastResolution?: number;
+};
+
+const MAX_TEXT_TEXTURE_SIDE = 2048;
+const SKELETON_SCREEN_FONT_THRESHOLD = 5;
 
 type TextureState = {
   surface?: PixiDisplayObject;
@@ -30,7 +48,7 @@ const TEXTURE_RETRY_BASE_MS = 1_000;
 const TEXTURE_RETRY_MAX_MS = 30_000;
 
 const base = <State>(create: PixiNodeRenderer<any, State>["create"], update: PixiNodeRenderer<any, State>["update"]): PixiNodeRenderer<any, State> => ({ create, update, destroy(view) { view.displayObject.destroy?.({ children: true }); } });
-export function registerBuiltinRenderers(registry: NodeRendererRegistry): void {
+export function registerBuiltinRenderers(registry: NodeRendererRegistry, options: BuiltinRendererOptions = {}): void {
   if (!registry.has("rect")) registry.register("rect", base((node, ctx) => ({ displayObject: ctx.display.createRect?.(node.width, node.height, (node.props as any)?.fill ?? 0x7c8cf8) ?? ctx.display.createContainer(), state: {} }), (view, node) => applyTransform(view, node)));
   // Texture roles live in core so importers and renderers cannot drift back
   // toward decoding original video, audio, model, or document bytes.
@@ -38,17 +56,21 @@ export function registerBuiltinRenderers(registry: NodeRendererRegistry): void {
   if (!registry.has("text")) registry.register("text", {
     create(node, ctx) {
       const displayObject = ctx.display.createContainer();
-      const text = ctx.display.createText?.(textValue(node), textStyle(node, node.width));
+      const bg = ctx.display.createGraphics?.();
+      if (bg) displayObject.addChild?.(bg);
+      const text = ctx.display.createText?.("", {});
       if (text) displayObject.addChild?.(text);
-      return { displayObject, state: { text } };
+      const skeleton = ctx.display.createGraphics?.();
+      if (skeleton) {
+        skeleton.visible = false;
+        displayObject.addChild?.(skeleton);
+      }
+      const view: PixiNodeView<TextViewState> = { displayObject, state: { bg, text, skeleton } };
+      syncTextView(view, node, ctx, options);
+      return view;
     },
-    update(view, node) {
-      applyPlacement(view, node);
-      const text = view.state.text;
-      if (!text) return;
-      text.text = textValue(node);
-      const style = textStyle(node, node.width);
-      if (style) text.style = style;
+    update(view, node, ctx) {
+      syncTextView(view, node, ctx, options);
     },
     destroy(view) { view.displayObject.destroy?.({ children: true }); },
   });
@@ -155,28 +177,176 @@ function registerTextureNode(registry: NodeRendererRegistry, type: string): void
     destroy(view) { view.displayObject.destroy?.({ children: true }); },
   });
 }
-function textValue(node: Readonly<BoardNode<JsonValue>>): string {
-  const props = node.props as Record<string, JsonValue>;
-  const value = props.text ?? props.content ?? props.value ?? node.name ?? "";
-  return typeof value === "string" ? value : JSON.stringify(value);
-}
-function textStyle(node: Readonly<BoardNode<JsonValue>>, width: number): Record<string, unknown> | undefined {
-  const style = (node.props as Record<string, JsonValue>).style;
-  const resolved = style && typeof style === "object" && !Array.isArray(style)
-    ? { ...(style as Record<string, unknown>) }
-    : {};
-  // One source of truth with estimateTextSize (ADR 0018). Same value as Pixi's
-  // own default, so existing boards render unchanged.
-  if (resolved.fontSize === undefined) resolved.fontSize = TEXT_DEFAULTS.fontSize;
-  // Text nodes use their document width as a wrapping box, never as a scale
-  // target. Assigning width/height directly to Pixi.Text changes its scale and
-  // stretches glyphs whenever the node rectangle is not its natural size.
-  if (resolved.wordWrap !== false && Number.isFinite(width) && width > 0) {
-    resolved.wordWrap = true;
-    resolved.wordWrapWidth = width;
-    if (resolved.breakWords === undefined) resolved.breakWords = true;
+function parseColorSpec(color: string | number): { color: number | string; alpha: number } {
+  if (typeof color === "number") return { color, alpha: 1 };
+  const trimmed = color.trim();
+  const hex8 = /^#([0-9a-fA-F]{6})([0-9a-fA-F]{2})$/.exec(trimmed);
+  if (hex8) {
+    return {
+      color: Number.parseInt(hex8[1], 16),
+      alpha: Number.parseInt(hex8[2], 16) / 255,
+    };
   }
-  return Object.keys(resolved).length > 0 ? resolved : undefined;
+  if (trimmed === "transparent") return { color: 0x000000, alpha: 0 };
+  return { color: trimmed, alpha: 1 };
+}
+
+function computeTextResolution(scale: number | undefined, width: number, height: number): number {
+  const dpr = typeof globalThis.devicePixelRatio === "number" && Number.isFinite(globalThis.devicePixelRatio) && globalThis.devicePixelRatio > 0
+    ? Math.min(2, globalThis.devicePixelRatio)
+    : 1;
+  const effective = dpr * (scale !== undefined && Number.isFinite(scale) && scale > 0 ? scale : 1);
+  const bucket = effective <= 1.15 ? 1 : effective <= 2.15 ? 2 : effective <= 3.15 ? 3 : 4;
+  const maxDim = Math.max(1, width, height);
+  const safeCap = Math.max(1, Math.floor(MAX_TEXT_TEXTURE_SIDE / maxDim));
+  return Math.min(bucket, safeCap);
+}
+
+function drawTextBackground(
+  bg: PixiGraphicsObject | undefined,
+  node: Readonly<BoardNode<JsonValue>>,
+  layout: TextLayoutResult,
+  backgroundColor: string | number,
+  borderColor: string | number,
+): void {
+  if (!bg?.clear) return;
+  const width = Math.max(1, node.width);
+  const height = Math.max(1, node.height);
+  bg.clear();
+
+  if (layout.variant === "note") {
+    const r = Math.min(layout.borderRadius, width / 2, height / 2);
+    // Subtle native Graphics shadow gives sticky notes visual lift without a WebGL filter cost.
+    if (bg.roundRect) {
+      bg.roundRect(0, 3, width, height, r).fill?.({ color: 0x0f172a, alpha: 0.08 });
+      const fill = parseColorSpec(backgroundColor);
+      bg.roundRect(0, 0, width, height, r).fill?.(fill);
+      const border = parseColorSpec(borderColor);
+      if (border.alpha > 0) {
+        bg.roundRect(0.5, 0.5, Math.max(1, width - 1), Math.max(1, height - 1), Math.max(0, r - 0.5))
+          .stroke?.({ width: 1, color: border.color, alpha: border.alpha });
+      }
+    } else {
+      const fill = parseColorSpec(backgroundColor);
+      bg.rect?.(0, 0, width, height).fill?.(fill);
+    }
+    return;
+  }
+
+  // Plain text keeps an invisible full-box hit surface so gaps between glyphs remain clickable.
+  bg.rect?.(0, 0, width, height).fill?.({ color: 0x000000, alpha: 0 });
+}
+
+function drawTextSkeleton(
+  skeleton: PixiGraphicsObject | undefined,
+  layout: TextLayoutResult,
+  skeletonColor: string | number,
+): void {
+  if (!skeleton?.clear) return;
+  skeleton.clear();
+  const spec = parseColorSpec(skeletonColor);
+  const lineCount = Math.min(4, Math.max(1, layout.lines.filter((line) => line.trim().length > 0).length || 1));
+  const barHeight = Math.max(4, Math.min(12, Math.round(layout.fontSize * 0.42)));
+  const gap = Math.max(6, Math.round(barHeight * 0.9));
+  const blockHeight = lineCount * barHeight + (lineCount - 1) * gap;
+  const startY = layout.padding + Math.max(0, Math.floor((layout.innerHeight - blockHeight) / 2));
+
+  for (let i = 0; i < lineCount; i++) {
+    const ratio = i === lineCount - 1 && lineCount > 1 ? 0.62 : i % 2 === 1 ? 0.84 : 0.94;
+    const barWidth = Math.max(16, Math.round(layout.innerWidth * ratio));
+    const x = layout.align === "center"
+      ? layout.padding + Math.floor((layout.innerWidth - barWidth) / 2)
+      : layout.align === "right"
+        ? layout.padding + Math.max(0, layout.innerWidth - barWidth)
+        : layout.padding;
+    const y = startY + i * (barHeight + gap);
+    if (skeleton.roundRect) skeleton.roundRect(x, y, barWidth, barHeight, barHeight / 2).fill?.(spec);
+    else skeleton.rect?.(x, y, barWidth, barHeight).fill?.(spec);
+  }
+}
+
+function syncTextView(
+  view: PixiNodeView<TextViewState>,
+  node: Readonly<BoardNode<JsonValue>>,
+  ctx: PixiNodeRendererContext,
+  options: BuiltinRendererOptions,
+): void {
+  applyPlacement(view, node);
+  const props = (node.props && typeof node.props === "object" && !Array.isArray(node.props)
+    ? node.props
+    : {}) as Record<string, unknown>;
+  const rawStyle = (props.style && typeof props.style === "object" && !Array.isArray(props.style)
+    ? props.style
+    : {}) as Record<string, unknown>;
+  const layout = layoutTextNode(props, { width: node.width, height: node.height }, { fallbackName: node.name });
+  const colors = resolveTextNoteColors(layout.variant, layout.tone, options.getTextTheme?.());
+  const textFill = (typeof rawStyle.fill === "string" || typeof rawStyle.fill === "number") ? rawStyle.fill : colors.text;
+  const backgroundColor = (typeof rawStyle.backgroundColor === "string" || typeof rawStyle.backgroundColor === "number")
+    ? rawStyle.backgroundColor
+    : colors.background;
+  const borderColor = (typeof rawStyle.borderColor === "string" || typeof rawStyle.borderColor === "number")
+    ? rawStyle.borderColor
+    : colors.border;
+
+  drawTextBackground(view.state.bg, node, layout, backgroundColor, borderColor);
+
+  const isEditing = options.isEditingTextNode?.(node.id) ?? false;
+  const scale = ctx.lod.scale;
+  const useSkeleton = !isEditing
+    && layout.variant === "note"
+    && view.state.skeleton !== undefined
+    && scale !== undefined
+    && layout.fontSize * scale < SKELETON_SCREEN_FONT_THRESHOLD;
+
+  const text = view.state.text;
+  if (text) {
+    // Text nodes use layout width as a wrapping box, never as a scale target.
+    // Explicit '\n' lines from layoutTextNode keep CJK/Latin wrapping consistent
+    // with the inline DOM editor and resize height calculations (ADR 0022).
+    const style: Record<string, unknown> = {
+      ...rawStyle,
+      fontFamily: layout.fontFamily,
+      fontSize: layout.fontSize,
+      fontWeight: layout.fontWeight,
+      fontStyle: layout.fontStyle,
+      lineHeight: layout.lineHeightPx,
+      fill: textFill,
+      align: layout.align,
+      wordWrap: rawStyle.wordWrap !== false,
+      wordWrapWidth: layout.innerWidth,
+    };
+    if (layout.variant === "plain" && rawStyle.breakWords === undefined) style.breakWords = true;
+    text.text = layout.wrappedText;
+    text.style = style;
+
+    const resolution = computeTextResolution(scale, layout.innerWidth, Math.max(layout.contentHeight, layout.lineHeightPx));
+    if (view.state.lastResolution !== resolution) {
+      text.resolution = resolution;
+      view.state.lastResolution = resolution;
+    }
+
+    // Pixi.Text bounds match its longest line rather than wordWrapWidth, so
+    // centre/right alignment must also offset x within the inner text box.
+    const measuredWidth = typeof text.width === "number" && Number.isFinite(text.width) && text.width > 0
+      ? Math.min(layout.innerWidth, text.width)
+      : Math.min(layout.innerWidth, layout.maxLineWidth);
+    text.x = layout.align === "center"
+      ? layout.padding + Math.max(0, Math.floor((layout.innerWidth - measuredWidth) / 2))
+      : layout.align === "right"
+        ? layout.padding + Math.max(0, Math.floor(layout.innerWidth - measuredWidth))
+        : layout.padding;
+    text.y = layout.textY;
+    text.visible = !isEditing && !useSkeleton;
+  }
+
+  if (view.state.skeleton) {
+    if (useSkeleton) {
+      drawTextSkeleton(view.state.skeleton, layout, colors.skeleton);
+      view.state.skeleton.visible = true;
+    } else {
+      view.state.skeleton.visible = false;
+    }
+  }
 }
 function applyPlacement(view: PixiNodeView, node: Readonly<BoardNode<JsonValue>>): void { const d = view.displayObject; d.x = node.x; d.y = node.y; d.rotation = node.rotation; d.zIndex = node.zIndex; }
 function applyTransform(view: PixiNodeView, node: Readonly<BoardNode<JsonValue>>): void { applyPlacement(view, node); const d = view.displayObject; d.width = node.width; d.height = node.height; }

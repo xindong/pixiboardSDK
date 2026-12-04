@@ -5,6 +5,7 @@ export * from "./snap-guides";
 export * from "./overlay-projection";
 export * from "./overlay-layer";
 export * from "./overlay-builtins";
+export * from "./text-editor";
 export * from "@pixi-board/adapter-browser";
 
 import {

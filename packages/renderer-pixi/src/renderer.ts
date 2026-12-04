@@ -1,5 +1,5 @@
 import { ConnectionRenderLayer } from "./connections";
-import { rotatedRectBounds, type BoardNode, type BoardDocument, type BoardDocumentUpdate, type BoardChangeSet, type WorldBounds, type Point, type AssetRef, type NodeTypeRegistry } from "@pixi-board/core";
+import { rotatedRectBounds, type BoardNode, type BoardDocument, type BoardDocumentUpdate, type BoardChangeSet, type WorldBounds, type Point, type AssetRef, type NodeTypeRegistry, type TextThemeResolver } from "@pixi-board/core";
 import { NodeRendererRegistry } from "./registry";
 import { registerBuiltinRenderers } from "./builtins";
 import { GridSpatialIndex } from "./spatial";
@@ -21,16 +21,18 @@ export type PixiBoardRendererOptions = {
   registry?: NodeRendererRegistry;
   nodeTypes?: NodeTypeRegistry;
   lod?: { thresholds?: readonly number[] };
+  textTheme?: TextThemeResolver;
 };
 
 /**
  * Zoom thresholds separating level-of-detail tiers, ascending. A scale below
  * the first entry is level 0 (most zoomed out, coarsest); at or above the last
- * is the highest level. Culling alone cannot help a fully zoomed-out view —
- * every node is legitimately inside the viewport — so this is the axis a node
- * renderer uses to draw something cheaper instead.
+ * is the highest level. Higher tiers (2, 4) let built-in text views upgrade
+ * their Pixi texture resolution when zoomed in without re-rasterizing every frame.
  */
 const DEFAULT_LOD_THRESHOLDS: readonly number[] = [0.25, 0.5, 1];
+/** Independent zoom tiers used only to refresh built-in text views (skeleton & HiDPI resolution) without churning media LOD. */
+const TEXT_SCALE_THRESHOLDS: readonly number[] = [0.2, 0.5, 1, 2, 4];
 
 function lodLevelFor(scale: number | undefined, thresholds: readonly number[]): number | undefined {
   if (scale === undefined) return undefined;
@@ -68,13 +70,48 @@ export class PixiBoardRenderer {
   private readonly lodThresholds: readonly number[];
   private currentScale?: number;
   private currentLodLevel?: number;
+  private currentTextScaleTier?: number;
+  private textTheme?: TextThemeResolver;
+  private editingTextNodeId?: string;
 
   constructor(options: PixiBoardRendererOptions) {
     this.options = options;
     this.registry = options.registry ?? new NodeRendererRegistry();
     this.spatialIndex = options.spatialIndex ?? new GridSpatialIndex();
     this.lodThresholds = options.lod?.thresholds ?? DEFAULT_LOD_THRESHOLDS;
-    registerBuiltinRenderers(this.registry);
+    this.textTheme = options.textTheme;
+    registerBuiltinRenderers(this.registry, {
+      getTextTheme: () => this.textTheme,
+      isEditingTextNode: (nodeId) => this.editingTextNodeId === nodeId,
+    });
+  }
+
+  /**
+   * Hides the Pixi text glyph layer of a node while an inline DOM editor is
+   * active, keeping the sticky-note backdrop visible with zero ghosting.
+   */
+  setEditingTextNode(nodeId: string | undefined): void {
+    if (this.destroyed || this.editingTextNodeId === nodeId) return;
+    const affected = [this.editingTextNodeId, nodeId].filter((id): id is string => typeof id === "string");
+    this.editingTextNodeId = nodeId;
+    for (const id of affected) this.refreshActiveTextView(id);
+    this.requestFrame();
+  }
+
+  /** Updates the semantic colour resolver for built-in text/sticky nodes and redraws visible ones. */
+  setTextTheme(theme: TextThemeResolver | undefined): void {
+    if (this.destroyed) return;
+    this.textTheme = theme;
+    for (const [id, entry] of this.entries) {
+      if (entry.node.type === "text") this.refreshActiveTextView(id);
+    }
+    this.requestFrame();
+  }
+
+  private refreshActiveTextView(id: string): void {
+    const entry = this.entries.get(id);
+    if (!entry || !this.viewFactory) return;
+    void Promise.resolve(entry.renderer.update(entry.view, entry.node, this.context(entry.lifetime.signal, entry.scope)));
   }
 
   async init(): Promise<void> {
@@ -195,13 +232,20 @@ export class PixiBoardRenderer {
     const nextLevel = lodLevelFor(scale, this.lodThresholds);
     const levelChanged = nextLevel !== this.currentLodLevel;
     this.currentLodLevel = nextLevel;
+    const nextTextTier = lodLevelFor(scale, TEXT_SCALE_THRESHOLDS);
+    const textTierChanged = nextTextTier !== this.currentTextScaleTier;
+    this.currentTextScaleTier = nextTextTier;
     // Views created during the reconcile below already see the new level; only
     // the ones carried over from the previous level need to be redrawn.
     const retained = levelChanged ? new Set(this.entries.keys()) : undefined;
+    const retainedText = !levelChanged && textTierChanged
+      ? new Set([...this.entries.entries()].filter(([, entry]) => entry.node.type === "text").map(([id]) => id))
+      : undefined;
     this.refreshDesiredIds();
     const epoch = ++this.viewportEpoch;
     await this.reconcileActiveSet(epoch);
     if (retained) await this.refreshLodForRetainedViews(retained, epoch);
+    else if (retainedText && retainedText.size > 0) await this.refreshLodForRetainedViews(retainedText, epoch);
     this.requestFrame();
   }
 
