@@ -2825,6 +2825,9 @@ function wireStatus(board: PixiBoard): void {
 main()
   .then(() => undefined)
   .catch((error) => {
-    host.innerHTML = `<div class="boot-error">Demo failed to start: ${String(error)}</div>`;
+    const banner = document.createElement("div");
+    banner.className = "boot-error";
+    banner.textContent = `Demo failed to start: ${String(error)}`;
+    host.replaceChildren(banner);
     console.error(error);
   });
