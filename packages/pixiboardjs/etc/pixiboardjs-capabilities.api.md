@@ -436,16 +436,16 @@ export type WriteResult = {
 
 // Warnings were encountered during analysis:
 //
-// dist/layout-CAWBRXY5.d.ts:67:5 - (ae-forgotten-export) The symbol "AssetRef" needs to be exported by the entry point capabilities.d.ts
-// dist/layout-CAWBRXY5.d.ts:69:5 - (ae-forgotten-export) The symbol "ContentFit" needs to be exported by the entry point capabilities.d.ts
-// dist/layout-CAWBRXY5.d.ts:175:5 - (ae-forgotten-export) The symbol "ChangeOrigin" needs to be exported by the entry point capabilities.d.ts
-// dist/types-XNGlEQKO.d.ts:17:5 - (ae-forgotten-export) The symbol "NodeListFilter" needs to be exported by the entry point capabilities.d.ts
-// dist/types-XNGlEQKO.d.ts:92:5 - (ae-forgotten-export) The symbol "LayoutSide" needs to be exported by the entry point capabilities.d.ts
-// dist/types-XNGlEQKO.d.ts:106:5 - (ae-forgotten-export) The symbol "LayoutSpacing" needs to be exported by the entry point capabilities.d.ts
-// dist/types-XNGlEQKO.d.ts:129:5 - (ae-forgotten-export) The symbol "BoardNodePatch" needs to be exported by the entry point capabilities.d.ts
-// dist/types-XNGlEQKO.d.ts:169:5 - (ae-forgotten-export) The symbol "NodeTextContent" needs to be exported by the entry point capabilities.d.ts
-// dist/types-XNGlEQKO.d.ts:213:9 - (ae-forgotten-export) The symbol "BoardDocument" needs to be exported by the entry point capabilities.d.ts
-// dist/types-XNGlEQKO.d.ts:277:9 - (ae-forgotten-export) The symbol "ViewportSnapshot" needs to be exported by the entry point capabilities.d.ts
+// dist/layout-cLgSW9Bs.d.ts:67:5 - (ae-forgotten-export) The symbol "AssetRef" needs to be exported by the entry point capabilities.d.ts
+// dist/layout-cLgSW9Bs.d.ts:69:5 - (ae-forgotten-export) The symbol "ContentFit" needs to be exported by the entry point capabilities.d.ts
+// dist/layout-cLgSW9Bs.d.ts:177:5 - (ae-forgotten-export) The symbol "ChangeOrigin" needs to be exported by the entry point capabilities.d.ts
+// dist/types-ehI05gzR.d.ts:17:5 - (ae-forgotten-export) The symbol "NodeListFilter" needs to be exported by the entry point capabilities.d.ts
+// dist/types-ehI05gzR.d.ts:92:5 - (ae-forgotten-export) The symbol "LayoutSide" needs to be exported by the entry point capabilities.d.ts
+// dist/types-ehI05gzR.d.ts:106:5 - (ae-forgotten-export) The symbol "LayoutSpacing" needs to be exported by the entry point capabilities.d.ts
+// dist/types-ehI05gzR.d.ts:129:5 - (ae-forgotten-export) The symbol "BoardNodePatch" needs to be exported by the entry point capabilities.d.ts
+// dist/types-ehI05gzR.d.ts:169:5 - (ae-forgotten-export) The symbol "NodeTextContent" needs to be exported by the entry point capabilities.d.ts
+// dist/types-ehI05gzR.d.ts:213:9 - (ae-forgotten-export) The symbol "BoardDocument" needs to be exported by the entry point capabilities.d.ts
+// dist/types-ehI05gzR.d.ts:277:9 - (ae-forgotten-export) The symbol "ViewportSnapshot" needs to be exported by the entry point capabilities.d.ts
 
 // (No @packageDocumentation comment for this package)
 

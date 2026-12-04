@@ -543,25 +543,25 @@ export type SelectMapNodesInput = {
 // dist/agent-tools.d.ts:187:5 - (ae-forgotten-export) The symbol "ContentFit" needs to be exported by the entry point agent-tools.d.ts
 // dist/agent-tools.d.ts:188:5 - (ae-forgotten-export) The symbol "JsonValue" needs to be exported by the entry point agent-tools.d.ts
 // dist/agent-tools.d.ts:250:5 - (ae-forgotten-export) The symbol "AssetRef" needs to be exported by the entry point agent-tools.d.ts
-// dist/types-XNGlEQKO.d.ts:210:9 - (ae-forgotten-export) The symbol "NodeTypeDescription" needs to be exported by the entry point agent-tools.d.ts
-// dist/types-XNGlEQKO.d.ts:213:9 - (ae-forgotten-export) The symbol "BoardDocument" needs to be exported by the entry point agent-tools.d.ts
-// dist/types-XNGlEQKO.d.ts:214:9 - (ae-forgotten-export) The symbol "DocumentLoadOptions" needs to be exported by the entry point agent-tools.d.ts
-// dist/types-XNGlEQKO.d.ts:214:9 - (ae-forgotten-export) The symbol "WriteOptions" needs to be exported by the entry point agent-tools.d.ts
-// dist/types-XNGlEQKO.d.ts:217:13 - (ae-forgotten-export) The symbol "BoardChangeSet" needs to be exported by the entry point agent-tools.d.ts
-// dist/types-XNGlEQKO.d.ts:223:9 - (ae-forgotten-export) The symbol "ReadNodesInput" needs to be exported by the entry point agent-tools.d.ts
-// dist/types-XNGlEQKO.d.ts:223:9 - (ae-forgotten-export) The symbol "ReadNodesResult" needs to be exported by the entry point agent-tools.d.ts
-// dist/types-XNGlEQKO.d.ts:224:9 - (ae-forgotten-export) The symbol "NodeWriteBatch" needs to be exported by the entry point agent-tools.d.ts
-// dist/types-XNGlEQKO.d.ts:224:9 - (ae-forgotten-export) The symbol "WriteResult" needs to be exported by the entry point agent-tools.d.ts
-// dist/types-XNGlEQKO.d.ts:225:13 - (ae-forgotten-export) The symbol "CreateNodeInput" needs to be exported by the entry point agent-tools.d.ts
-// dist/types-XNGlEQKO.d.ts:229:13 - (ae-forgotten-export) The symbol "UpdateNodeInput" needs to be exported by the entry point agent-tools.d.ts
-// dist/types-XNGlEQKO.d.ts:240:13 - (ae-forgotten-export) The symbol "BoardConnection" needs to be exported by the entry point agent-tools.d.ts
-// dist/types-XNGlEQKO.d.ts:245:13 - (ae-forgotten-export) The symbol "ConnectionInput" needs to be exported by the entry point agent-tools.d.ts
-// dist/types-XNGlEQKO.d.ts:252:9 - (ae-forgotten-export) The symbol "ReadAssetsResult" needs to be exported by the entry point agent-tools.d.ts
-// dist/types-XNGlEQKO.d.ts:259:13 - (ae-forgotten-export) The symbol "AssetRecord" needs to be exported by the entry point agent-tools.d.ts
-// dist/types-XNGlEQKO.d.ts:265:9 - (ae-forgotten-export) The symbol "ReadTextResult" needs to be exported by the entry point agent-tools.d.ts
-// dist/types-XNGlEQKO.d.ts:277:9 - (ae-forgotten-export) The symbol "ViewportSnapshot" needs to be exported by the entry point agent-tools.d.ts
-// dist/types-XNGlEQKO.d.ts:291:9 - (ae-forgotten-export) The symbol "PreviewResult" needs to be exported by the entry point agent-tools.d.ts
-// dist/types-XNGlEQKO.d.ts:301:9 - (ae-forgotten-export) The symbol "CaptureResult" needs to be exported by the entry point agent-tools.d.ts
+// dist/types-ehI05gzR.d.ts:210:9 - (ae-forgotten-export) The symbol "NodeTypeDescription" needs to be exported by the entry point agent-tools.d.ts
+// dist/types-ehI05gzR.d.ts:213:9 - (ae-forgotten-export) The symbol "BoardDocument" needs to be exported by the entry point agent-tools.d.ts
+// dist/types-ehI05gzR.d.ts:214:9 - (ae-forgotten-export) The symbol "DocumentLoadOptions" needs to be exported by the entry point agent-tools.d.ts
+// dist/types-ehI05gzR.d.ts:214:9 - (ae-forgotten-export) The symbol "WriteOptions" needs to be exported by the entry point agent-tools.d.ts
+// dist/types-ehI05gzR.d.ts:217:13 - (ae-forgotten-export) The symbol "BoardChangeSet" needs to be exported by the entry point agent-tools.d.ts
+// dist/types-ehI05gzR.d.ts:223:9 - (ae-forgotten-export) The symbol "ReadNodesInput" needs to be exported by the entry point agent-tools.d.ts
+// dist/types-ehI05gzR.d.ts:223:9 - (ae-forgotten-export) The symbol "ReadNodesResult" needs to be exported by the entry point agent-tools.d.ts
+// dist/types-ehI05gzR.d.ts:224:9 - (ae-forgotten-export) The symbol "NodeWriteBatch" needs to be exported by the entry point agent-tools.d.ts
+// dist/types-ehI05gzR.d.ts:224:9 - (ae-forgotten-export) The symbol "WriteResult" needs to be exported by the entry point agent-tools.d.ts
+// dist/types-ehI05gzR.d.ts:225:13 - (ae-forgotten-export) The symbol "CreateNodeInput" needs to be exported by the entry point agent-tools.d.ts
+// dist/types-ehI05gzR.d.ts:229:13 - (ae-forgotten-export) The symbol "UpdateNodeInput" needs to be exported by the entry point agent-tools.d.ts
+// dist/types-ehI05gzR.d.ts:240:13 - (ae-forgotten-export) The symbol "BoardConnection" needs to be exported by the entry point agent-tools.d.ts
+// dist/types-ehI05gzR.d.ts:245:13 - (ae-forgotten-export) The symbol "ConnectionInput" needs to be exported by the entry point agent-tools.d.ts
+// dist/types-ehI05gzR.d.ts:252:9 - (ae-forgotten-export) The symbol "ReadAssetsResult" needs to be exported by the entry point agent-tools.d.ts
+// dist/types-ehI05gzR.d.ts:259:13 - (ae-forgotten-export) The symbol "AssetRecord" needs to be exported by the entry point agent-tools.d.ts
+// dist/types-ehI05gzR.d.ts:265:9 - (ae-forgotten-export) The symbol "ReadTextResult" needs to be exported by the entry point agent-tools.d.ts
+// dist/types-ehI05gzR.d.ts:277:9 - (ae-forgotten-export) The symbol "ViewportSnapshot" needs to be exported by the entry point agent-tools.d.ts
+// dist/types-ehI05gzR.d.ts:291:9 - (ae-forgotten-export) The symbol "PreviewResult" needs to be exported by the entry point agent-tools.d.ts
+// dist/types-ehI05gzR.d.ts:301:9 - (ae-forgotten-export) The symbol "CaptureResult" needs to be exported by the entry point agent-tools.d.ts
 
 // (No @packageDocumentation comment for this package)
 
