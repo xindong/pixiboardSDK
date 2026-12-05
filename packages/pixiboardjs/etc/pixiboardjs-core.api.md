@@ -87,7 +87,11 @@ export type BoardConnectionCreateInput = {
 
 // @public
 export class BoardConnectionsController {
-    constructor(core: BoardCore, createId: () => string);
+    constructor(core: BoardCore, createId: (context?: {
+        kind: "connection";
+        source: string;
+        target: string;
+    }) => string);
     create(input: BoardConnectionCreateInput): BoardConnection;
     // (undocumented)
     get(id: string): BoardConnection | undefined;
@@ -115,6 +119,8 @@ export class BoardCore {
     // (undocumented)
     readonly history: HistoryController;
     // (undocumented)
+    nextId(context?: BoardIdContext): string;
+    // (undocumented)
     readonly nodes: BoardNodesController;
     // (undocumented)
     readonly nodeTypes: NodeTypeRegistry;
@@ -136,7 +142,7 @@ export type BoardCoreOptions = {
     schemaVersion?: number;
     nodeTypes?: NodeTypeRegistry;
     viewportSize?: Size;
-    idFactory?: () => string;
+    idFactory?: BoardIdFactory;
     now?: () => number;
 };
 
@@ -176,6 +182,21 @@ export type BoardDocumentUpdate = {
     revision: number;
     changedNodes: ReadonlyArray<Readonly<BoardNode>>;
 };
+
+// @public (undocumented)
+export type BoardIdContext = {
+    kind: "node";
+    nodeType: string;
+} | {
+    kind: "connection";
+    source: string;
+    target: string;
+} | {
+    kind: "transaction";
+};
+
+// @public (undocumented)
+export type BoardIdFactory = (context?: BoardIdContext) => string;
 
 // @public (undocumented)
 export type BoardNode<Props extends JsonValue = JsonValue> = {

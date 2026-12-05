@@ -21,6 +21,7 @@ export type BoardCapabilities = {
         import: boolean;
         readText: boolean;
     };
+    createId?: (context?: BoardIdContext) => string;
     nodeTypes: {
         list(): readonly string[];
         describe(type: string): NodeTypeDescription | undefined;
@@ -920,34 +921,35 @@ export type WorldBounds = {
 
 // Warnings were encountered during analysis:
 //
-// dist/types-BC2KLGKQ.d.ts:39:5 - (ae-forgotten-export) The symbol "ConnectionStyle" needs to be exported by the entry point types.d.ts
-// dist/types-BC2KLGKQ.d.ts:42:5 - (ae-forgotten-export) The symbol "ConnectionCurve" needs to be exported by the entry point types.d.ts
-// dist/types-BC2KLGKQ.d.ts:233:5 - (ae-forgotten-export) The symbol "BoardCoreOptions" needs to be exported by the entry point types.d.ts
-// dist/types-BC2KLGKQ.d.ts:236:5 - (ae-forgotten-export) The symbol "PreviewService" needs to be exported by the entry point types.d.ts
-// dist/types-BC2KLGKQ.d.ts:237:5 - (ae-forgotten-export) The symbol "CaptureService" needs to be exported by the entry point types.d.ts
-// dist/types-BC2KLGKQ.d.ts:238:5 - (ae-forgotten-export) The symbol "AssetImportService" needs to be exported by the entry point types.d.ts
-// dist/types-BC2KLGKQ.d.ts:328:9 - (ae-forgotten-export) The symbol "SnapGuide" needs to be exported by the entry point types.d.ts
-// dist/types-BC2KLGKQ.d.ts:447:9 - (ae-forgotten-export) The symbol "TextThemeResolver" needs to be exported by the entry point types.d.ts
-// dist/types-BC2KLGKQ.d.ts:476:9 - (ae-forgotten-export) The symbol "ViewportAnimationOptions" needs to be exported by the entry point types.d.ts
-// dist/types-BC2KLGKQ.d.ts:476:9 - (ae-forgotten-export) The symbol "ViewportAnimation" needs to be exported by the entry point types.d.ts
-// dist/types-BC2KLGKQ.d.ts:494:9 - (ae-forgotten-export) The symbol "BoardConnectionCreateInput" needs to be exported by the entry point types.d.ts
-// dist/types-ehI05gzR.d.ts:210:9 - (ae-forgotten-export) The symbol "NodeTypeDescription" needs to be exported by the entry point types.d.ts
-// dist/types-ehI05gzR.d.ts:213:9 - (ae-forgotten-export) The symbol "RequestOptions" needs to be exported by the entry point types.d.ts
-// dist/types-ehI05gzR.d.ts:214:9 - (ae-forgotten-export) The symbol "DocumentLoadOptions_2" needs to be exported by the entry point types.d.ts
-// dist/types-ehI05gzR.d.ts:214:9 - (ae-forgotten-export) The symbol "WriteOptions" needs to be exported by the entry point types.d.ts
-// dist/types-ehI05gzR.d.ts:217:13 - (ae-forgotten-export) The symbol "BoardChangeSet" needs to be exported by the entry point types.d.ts
-// dist/types-ehI05gzR.d.ts:223:9 - (ae-forgotten-export) The symbol "ReadNodesInput" needs to be exported by the entry point types.d.ts
-// dist/types-ehI05gzR.d.ts:223:9 - (ae-forgotten-export) The symbol "ReadNodesResult" needs to be exported by the entry point types.d.ts
-// dist/types-ehI05gzR.d.ts:224:9 - (ae-forgotten-export) The symbol "NodeWriteBatch" needs to be exported by the entry point types.d.ts
-// dist/types-ehI05gzR.d.ts:224:9 - (ae-forgotten-export) The symbol "WriteResult" needs to be exported by the entry point types.d.ts
-// dist/types-ehI05gzR.d.ts:225:13 - (ae-forgotten-export) The symbol "CreateNodeInput" needs to be exported by the entry point types.d.ts
-// dist/types-ehI05gzR.d.ts:229:13 - (ae-forgotten-export) The symbol "UpdateNodeInput" needs to be exported by the entry point types.d.ts
-// dist/types-ehI05gzR.d.ts:240:13 - (ae-forgotten-export) The symbol "BoardConnection" needs to be exported by the entry point types.d.ts
-// dist/types-ehI05gzR.d.ts:245:13 - (ae-forgotten-export) The symbol "ConnectionInput" needs to be exported by the entry point types.d.ts
-// dist/types-ehI05gzR.d.ts:252:9 - (ae-forgotten-export) The symbol "ReadAssetsResult" needs to be exported by the entry point types.d.ts
-// dist/types-ehI05gzR.d.ts:259:13 - (ae-forgotten-export) The symbol "AssetRecord" needs to be exported by the entry point types.d.ts
-// dist/types-ehI05gzR.d.ts:265:9 - (ae-forgotten-export) The symbol "ReadTextResult" needs to be exported by the entry point types.d.ts
-// dist/types-ehI05gzR.d.ts:291:9 - (ae-forgotten-export) The symbol "PreviewResult" needs to be exported by the entry point types.d.ts
+// dist/types-DPEov77o.d.ts:205:5 - (ae-forgotten-export) The symbol "BoardIdContext" needs to be exported by the entry point types.d.ts
+// dist/types-DPEov77o.d.ts:212:9 - (ae-forgotten-export) The symbol "NodeTypeDescription" needs to be exported by the entry point types.d.ts
+// dist/types-DPEov77o.d.ts:215:9 - (ae-forgotten-export) The symbol "RequestOptions" needs to be exported by the entry point types.d.ts
+// dist/types-DPEov77o.d.ts:216:9 - (ae-forgotten-export) The symbol "DocumentLoadOptions_2" needs to be exported by the entry point types.d.ts
+// dist/types-DPEov77o.d.ts:216:9 - (ae-forgotten-export) The symbol "WriteOptions" needs to be exported by the entry point types.d.ts
+// dist/types-DPEov77o.d.ts:219:13 - (ae-forgotten-export) The symbol "BoardChangeSet" needs to be exported by the entry point types.d.ts
+// dist/types-DPEov77o.d.ts:225:9 - (ae-forgotten-export) The symbol "ReadNodesInput" needs to be exported by the entry point types.d.ts
+// dist/types-DPEov77o.d.ts:225:9 - (ae-forgotten-export) The symbol "ReadNodesResult" needs to be exported by the entry point types.d.ts
+// dist/types-DPEov77o.d.ts:226:9 - (ae-forgotten-export) The symbol "NodeWriteBatch" needs to be exported by the entry point types.d.ts
+// dist/types-DPEov77o.d.ts:226:9 - (ae-forgotten-export) The symbol "WriteResult" needs to be exported by the entry point types.d.ts
+// dist/types-DPEov77o.d.ts:227:13 - (ae-forgotten-export) The symbol "CreateNodeInput" needs to be exported by the entry point types.d.ts
+// dist/types-DPEov77o.d.ts:231:13 - (ae-forgotten-export) The symbol "UpdateNodeInput" needs to be exported by the entry point types.d.ts
+// dist/types-DPEov77o.d.ts:242:13 - (ae-forgotten-export) The symbol "BoardConnection" needs to be exported by the entry point types.d.ts
+// dist/types-DPEov77o.d.ts:247:13 - (ae-forgotten-export) The symbol "ConnectionInput" needs to be exported by the entry point types.d.ts
+// dist/types-DPEov77o.d.ts:254:9 - (ae-forgotten-export) The symbol "ReadAssetsResult" needs to be exported by the entry point types.d.ts
+// dist/types-DPEov77o.d.ts:261:13 - (ae-forgotten-export) The symbol "AssetRecord" needs to be exported by the entry point types.d.ts
+// dist/types-DPEov77o.d.ts:267:9 - (ae-forgotten-export) The symbol "ReadTextResult" needs to be exported by the entry point types.d.ts
+// dist/types-DPEov77o.d.ts:293:9 - (ae-forgotten-export) The symbol "PreviewResult" needs to be exported by the entry point types.d.ts
+// dist/types-vZSG-noQ.d.ts:39:5 - (ae-forgotten-export) The symbol "ConnectionStyle" needs to be exported by the entry point types.d.ts
+// dist/types-vZSG-noQ.d.ts:42:5 - (ae-forgotten-export) The symbol "ConnectionCurve" needs to be exported by the entry point types.d.ts
+// dist/types-vZSG-noQ.d.ts:233:5 - (ae-forgotten-export) The symbol "BoardCoreOptions" needs to be exported by the entry point types.d.ts
+// dist/types-vZSG-noQ.d.ts:236:5 - (ae-forgotten-export) The symbol "PreviewService" needs to be exported by the entry point types.d.ts
+// dist/types-vZSG-noQ.d.ts:237:5 - (ae-forgotten-export) The symbol "CaptureService" needs to be exported by the entry point types.d.ts
+// dist/types-vZSG-noQ.d.ts:238:5 - (ae-forgotten-export) The symbol "AssetImportService" needs to be exported by the entry point types.d.ts
+// dist/types-vZSG-noQ.d.ts:328:9 - (ae-forgotten-export) The symbol "SnapGuide" needs to be exported by the entry point types.d.ts
+// dist/types-vZSG-noQ.d.ts:447:9 - (ae-forgotten-export) The symbol "TextThemeResolver" needs to be exported by the entry point types.d.ts
+// dist/types-vZSG-noQ.d.ts:476:9 - (ae-forgotten-export) The symbol "ViewportAnimationOptions" needs to be exported by the entry point types.d.ts
+// dist/types-vZSG-noQ.d.ts:476:9 - (ae-forgotten-export) The symbol "ViewportAnimation" needs to be exported by the entry point types.d.ts
+// dist/types-vZSG-noQ.d.ts:494:9 - (ae-forgotten-export) The symbol "BoardConnectionCreateInput" needs to be exported by the entry point types.d.ts
 
 // (No @packageDocumentation comment for this package)
 
