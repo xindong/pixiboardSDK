@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.0-alpha.13
+
+### Patch Changes
+
+- @pixi-board/core@0.1.0-alpha.13
+- @pixi-board/capabilities@0.1.0-alpha.13
+
 ## 0.1.0-alpha.12
 
 ### Patch Changes

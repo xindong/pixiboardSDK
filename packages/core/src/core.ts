@@ -46,12 +46,19 @@ import {
   type ViewportChangeEvent,
 } from "./viewport";
 
+export type BoardIdContext =
+  | { kind: "node"; nodeType: string }
+  | { kind: "connection"; source: string; target: string }
+  | { kind: "transaction" };
+
+export type BoardIdFactory = (context?: BoardIdContext) => string;
+
 export type BoardCoreOptions = {
   document?: unknown;
   schemaVersion?: number;
   nodeTypes?: NodeTypeRegistry;
   viewportSize?: Size;
-  idFactory?: () => string;
+  idFactory?: BoardIdFactory;
   now?: () => number;
 };
 
@@ -87,7 +94,7 @@ type ActiveTransaction = {
 type CoreInternals = {
   mutate<Result>(label: string, operation: (transaction: ActiveTransaction) => Result): Result;
   currentStore(): RuntimeDocumentStore;
-  nextId(): string;
+  nextId(context?: BoardIdContext): string;
   validateLoadedDocument(input: unknown, options?: DocumentLoadOptions): BoardDocument;
   loadDocument(input: unknown, options?: DocumentLoadOptions): BoardChangeSet;
   snapshotDocument(): Readonly<BoardDocument>;
@@ -110,7 +117,7 @@ export class BoardCore {
 
   private store: RuntimeDocumentStore;
   private readonly schemaVersion: number;
-  private readonly idFactory: () => string;
+  private readonly idFactory: BoardIdFactory;
   private readonly now: () => number;
   private readonly events = new EventHub<CoreEventMap>();
   private activeTransaction?: ActiveTransaction;
@@ -141,7 +148,7 @@ export class BoardCore {
     coreInternals.set(this, {
       mutate: (label, operation) => this.mutate(label, operation),
       currentStore: () => this.currentStore(),
-      nextId: () => this.nextId(),
+      nextId: (context) => this.nextId(context),
       validateLoadedDocument: (input, loadOptions) =>
         this.validateLoadedDocument(input, loadOptions),
       loadDocument: (input, loadOptions) => this.loadDocument(input, loadOptions),
@@ -165,7 +172,7 @@ export class BoardCore {
     this.nodes = new BoardNodesController(this);
     this.assets = new BoardAssetsController(this);
     this.document = new BoardDocumentController(this);
-    this.connections = new BoardConnectionsController(this, this.idFactory);
+    this.connections = new BoardConnectionsController(this, (context) => this.nextId(context));
 
     this.selection.onChange((event) => this.events.emit("selection:change", event));
     this.viewportState.onChange((event) => {
@@ -195,7 +202,7 @@ export class BoardCore {
       );
     }
     const transaction: ActiveTransaction = {
-      id: this.idFactory(),
+      id: this.nextId({ kind: "transaction" }),
       label: label || undefined,
       origin: options.origin ?? "api",
       ...(options.coalesceKey === undefined ? {} : { coalesceKey: options.coalesceKey }),
@@ -236,7 +243,7 @@ export class BoardCore {
       throw new TransactionConflictError("History cannot run during a transaction");
     }
     const transaction: ActiveTransaction = {
-      id: this.idFactory(),
+      id: this.nextId({ kind: "transaction" }),
       label: `${direction === "undo" ? "Undo" : "Redo"}${entry.label ? `: ${entry.label}` : ""}`,
       origin: "history",
       draft: this.store.clone(),
@@ -272,8 +279,8 @@ export class BoardCore {
     return this.activeTransaction?.draft ?? this.store;
   }
 
-  private nextId(): string {
-    return this.idFactory();
+  nextId(context?: BoardIdContext): string {
+    return this.idFactory(context);
   }
 
   private validateLoadedDocument(input: unknown, options: DocumentLoadOptions = {}): BoardDocument {
@@ -305,7 +312,7 @@ export class BoardCore {
     const changeSet = createChangeSet({
       before: before.mutableSnapshot(),
       after: nextDocument,
-      transactionId: this.idFactory(),
+      transactionId: this.nextId({ kind: "transaction" }),
       origin: "load",
       revision: nextDocument.revision,
       timestamp: this.now(),
@@ -445,7 +452,7 @@ export class BoardNodesController {
     return internals.mutate("Create node", (transaction) => {
       const { typeVersion, props } = this.core.nodeTypes.createProps(input.type, input.props);
       const node = validateNode({
-        id: input.id ?? internals.nextId(),
+        id: input.id ?? internals.nextId({ kind: "node", nodeType: input.type }),
         type: input.type,
         typeVersion: input.typeVersion ?? typeVersion,
         x: input.x,

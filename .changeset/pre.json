@@ -27,6 +27,7 @@
     "connection-drop-on-empty",
     "connections-layout-motion",
     "connections-node-agent",
+    "contextual-id-factory",
     "generic-asset-previews",
     "media-import-preview",
     "p6-publishability",

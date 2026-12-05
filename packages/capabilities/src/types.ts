@@ -1,5 +1,5 @@
-import type { AssetRecord, AssetRef, BoardChangeSet, BoardConnection, BoardCore, LayoutSide, LayoutSpacing, BoardDocument, BoardNode, BoardNodeCreateInput, BoardNodePatch, ContentFit, JsonValue, NodeListFilter, NodeTextContent, ViewportSnapshot } from "@pixi-board/core";
-export type { AssetRecord, BoardChangeSet, BoardConnection, BoardNode, JsonValue } from "@pixi-board/core";
+import type { AssetRecord, AssetRef, BoardChangeSet, BoardConnection, BoardCore, BoardIdContext, LayoutSide, LayoutSpacing, BoardDocument, BoardNode, BoardNodeCreateInput, BoardNodePatch, ContentFit, JsonValue, NodeListFilter, NodeTextContent, ViewportSnapshot } from "@pixi-board/core";
+export type { AssetRecord, BoardChangeSet, BoardConnection, BoardIdContext, BoardNode, JsonValue } from "@pixi-board/core";
 
 export type RequestOptions = { signal?: AbortSignal; requestId?: string };
 export type WriteOptions = RequestOptions & {
@@ -130,6 +130,8 @@ export type PreviewService = (input: { nodeId: string; maxWidth?: number; maxHei
 export type CaptureService = (input: JsonValue, options: RequestOptions) => Promise<Omit<CaptureResult, "revision" | "requestId">> | Omit<CaptureResult, "revision" | "requestId">;
 export type BoardCapabilities = {
   availability: { preview: boolean; capture: boolean; import: boolean; readText: boolean };
+  /** Generates a board-consistent id via the core's configured `idFactory`. */
+  createId?: (context?: BoardIdContext) => string;
   /**
    * Registered node types (ADR 0021). `describe` resolves where a type keeps its
    * text (declared, or the `"text"` convention) and which asset kinds it takes.

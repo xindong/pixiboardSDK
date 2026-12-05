@@ -33,7 +33,7 @@ export function readConnections(metadata: Record<string, unknown> | undefined): 
 export class BoardConnectionsController {
   constructor(
     private readonly core: BoardCore,
-    private readonly createId: () => string,
+    private readonly createId: (context?: { kind: "connection"; source: string; target: string }) => string,
   ) {}
 
   /** Connections whose endpoints both exist. */
@@ -69,7 +69,7 @@ export class BoardConnectionsController {
     const current = this.raw();
     const existing = current.find((edge) => edge.source === source && edge.target === target);
     if (existing) return { ...existing };
-    const id = input.id ?? this.createId();
+    const id = input.id ?? this.createId({ kind: "connection", source, target });
     if (current.some((edge) => edge.id === id)) throw new ConnectionValidationError(`Connection id already exists: ${id}`);
     const edge = { id, source, target };
     this.write([...current, edge]);

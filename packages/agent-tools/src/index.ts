@@ -150,7 +150,7 @@ async function write(c: BoardCapabilities, input: CanvasWriteInput, options: Age
         throw new CapabilityError("NODE_TYPE_NOT_REGISTERED", `${path}.type: "${node.type}" is not registered (registered: ${settings.nodeTypes.join(", ")})`, { path: `${path}.type`, available: [...settings.nodeTypes] });
       }
       if (givenId !== undefined && existing.has(givenId)) throw invalid(`${path}.id`, `node ${givenId} already exists; omit id for new nodes`);
-      const id = givenId ?? (ref !== undefined ? crypto.randomUUID() : undefined);
+      const id = givenId ?? (ref !== undefined ? (c.createId?.({ kind: "node", nodeType: node.type }) ?? crypto.randomUUID()) : undefined);
       if (id !== undefined) registerRef(ref, id, path);
       const placement = near === undefined ? undefined : toPlacement(near, `${path}.near`);
       if (placement && (rest.x !== undefined || rest.y !== undefined)) throw invalid(path, "give near or x / y, not both");

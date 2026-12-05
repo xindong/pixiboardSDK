@@ -65,6 +65,7 @@ export function createBoardCapabilities(core: BoardCore, services: BoardCapabili
 
   const capabilities: BoardCapabilities = {
     availability: { preview: Boolean(services.preview), capture: Boolean(services.capture), import: Boolean(services.import), readText: Boolean(services.readText) },
+    createId: (context) => core.nextId(context),
     nodeTypes: {
       list: () => core.nodeTypes.list().map((definition) => definition.type),
       describe: (type) => {
