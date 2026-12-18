@@ -78,11 +78,54 @@ export type MediaMetadata = {
 /** How intrinsic content is fitted inside its persisted node rectangle. */
 export type ContentFit = "contain" | "cover" | "stretch";
 
+export type ContainerPadding = {
+  top?: number;
+  right?: number;
+  bottom?: number;
+  left?: number;
+};
+
+export type NodeRemoveOptions = {
+  /** When true, also removes all descendant nodes whose ancestor chain includes this node. */
+  cascade?: boolean;
+};
+
+export type NodeHitTestOptions = {
+  filter?: (node: Readonly<BoardNode>) => boolean;
+  /** Prefer non-container/child nodes over container backdrops at the same point. Defaults to true. */
+  preferChildren?: boolean;
+  includeHidden?: boolean;
+};
+
+export type NodeBoundsQueryOptions = {
+  filter?: (node: Readonly<BoardNode>) => boolean;
+  /** Exclude container nodes (`isContainer: true`), e.g. during marquee selection. */
+  excludeContainers?: boolean;
+  includeHidden?: boolean;
+};
+
+export type SubgraphCloneOptions = {
+  offset?: Point;
+  /**
+   * Parent assigned to top-level cloned nodes:
+   * - `undefined`: keep each top-level node's original `parentId`
+   * - `null`: detach to root canvas (outside any container)
+   * - `string`: attach into the target container node
+   */
+  targetParentId?: string | null;
+  /** Automatically include descendants of any container in `nodeIds`. Defaults to true. */
+  includeDescendants?: boolean;
+  /** Copy connections whose both endpoints are inside the cloned set. Defaults to true. */
+  copyConnections?: boolean;
+};
+
 export type BoardNode<Props extends JsonValue = JsonValue> = {
   id: string;
   type: string;
   typeVersion: number;
   name?: string;
+  /** Optional logical parent container node id (flat storage, ADR 0023). */
+  parentId?: string;
   x: number;
   y: number;
   width: number;
@@ -133,7 +176,10 @@ export type BoardNodePatch<Props extends JsonValue = JsonValue> = Partial<
     | "fit"
     | "props"
   >
->;
+> & {
+  /** Pass `null` to detach the node from its parent container. */
+  parentId?: string | null;
+};
 
 /** Change content type in place; omitted geometry stays, old props/assets do not. */
 export type BoardNodeConvertInput<Props extends JsonValue = JsonValue> = BoardNodePatch<Props> & {
@@ -207,6 +253,10 @@ export type NodeTypeDefinition<Props extends JsonValue = JsonValue> = {
    * replacing the node's content with an asset of another kind is rejected.
    */
   assetKinds?: readonly string[];
+  /** Marks this node type as a logical container backdrop (renders below children, expands on child move). */
+  isContainer?: boolean;
+  /** Default inner padding applied when auto-expanding this container around children. */
+  containerPadding?: ContainerPadding;
 };
 
 /** Where a node type keeps its editable text (ADR 0021). */
@@ -247,6 +297,8 @@ export type NodeListFilter = {
   ids?: string[];
   types?: string[];
   type?: string;
+  /** Filter by logical parent id; `null` matches top-level nodes without a parent. */
+  parentId?: string | null;
   bounds?: WorldBounds;
   visible?: boolean;
   selected?: boolean;
@@ -278,6 +330,14 @@ export type ConnectionStyle = {
   endOpacity: number;
   width: number;
   lineType: "solid" | "dashed" | "dotted";
+};
+
+/** Ephemeral visual execution state for a single connection edge (never persisted in document). */
+export type ConnectionVisualState = "idle" | "pending" | "running" | "cached" | "error";
+
+export type ConnectionEdgeVisual = {
+  state?: ConnectionVisualState;
+  style?: Partial<ConnectionStyle>;
 };
 
 export type ConnectionCurve = {

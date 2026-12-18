@@ -338,13 +338,50 @@ export class PixiBoardRenderer {
     this.updateDiagnosticCounts();
   }
 
+  /**
+   * Refreshes one visible node view in place (e.g. for ephemeral execution
+   * progress) without mutating the board document or incrementing revision.
+   */
+  invalidateNode(nodeId: string): void {
+    if (this.destroyed) return;
+    const entry = this.entries.get(nodeId);
+    if (!entry) return;
+    const operation = this.beginOperation(nodeId);
+    const task = (async () => {
+      this.diagnostics.updates++;
+      await entry.renderer.update(
+        entry.view,
+        entry.node,
+        this.context(combineSignals(entry.lifetime.signal, operation.controller.signal), entry.scope),
+      );
+      this.invalidate();
+    })();
+    void this.trackOperation(nodeId, operation, task).catch(() => undefined);
+  }
+
+  private effectiveZIndex(node: Readonly<BoardNode>): number {
+    const isContainer = this.options.nodeTypes?.get(node.type)?.isContainer === true;
+    if (!isContainer) return node.zIndex;
+    // Containers always sit below the connection layer (-1_000_000) and non-container
+    // nodes, while preserving nesting depth (ancestors below descendants) and zIndex.
+    let depth = 0;
+    const seen = new Set<string>([node.id]);
+    let cursor = node.parentId;
+    while (cursor !== undefined && !seen.has(cursor)) {
+      seen.add(cursor);
+      depth += 1;
+      cursor = this.nodesById.get(cursor)?.parentId;
+    }
+    return -2_000_000 + depth * 1000 + node.zIndex;
+  }
+
   private syncDisplayOrder(): void {
     // Texture decoding and viewport culling must not determine equal-z stacking.
     const world = this.world as any;
     if (!world?.children) return;
     const order = new Map<unknown, number>();
     for (const [id, entry] of this.entries) {
-      entry.view.displayObject.zIndex = entry.node.zIndex;
+      entry.view.displayObject.zIndex = this.effectiveZIndex(entry.node);
       order.set(entry.view.displayObject, this.nodeOrder.get(id) ?? -1);
     }
     world.children.sort((a: any, b: any) =>
@@ -359,7 +396,7 @@ export class PixiBoardRenderer {
       && current.renderer === renderer && sameAssetRefs(current.node.assetRefs, node.assetRefs)) {
       const operation = this.beginOperation(node.id);
       const task = (async () => {
-        const orderChanged = current.node.zIndex !== node.zIndex;
+        const orderChanged = current.node.zIndex !== node.zIndex || current.node.parentId !== node.parentId;
         current.node = node;
         this.diagnostics.updates++;
         await renderer.update(current.view, node, this.context(combineSignals(current.lifetime.signal, operation.controller.signal), current.scope));

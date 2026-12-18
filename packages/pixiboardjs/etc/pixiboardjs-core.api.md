@@ -76,6 +76,7 @@ export type BoardConnection = {
     id: string;
     source: string;
     target: string;
+    kind?: string;
 };
 
 // @public (undocumented)
@@ -83,6 +84,7 @@ export type BoardConnectionCreateInput = {
     source: string;
     target: string;
     id?: string;
+    kind?: string;
 };
 
 // @public
@@ -109,6 +111,7 @@ export class BoardCore {
     constructor(options?: BoardCoreOptions);
     // (undocumented)
     readonly assets: BoardAssetsController;
+    cloneSubgraph(nodeIds: readonly string[], options?: SubgraphCloneOptions): SubgraphCloneResult;
     readonly connections: BoardConnectionsController;
     // (undocumented)
     readonly document: BoardDocumentController;
@@ -204,6 +207,7 @@ export type BoardNode<Props extends JsonValue = JsonValue> = {
     type: string;
     typeVersion: number;
     name?: string;
+    parentId?: string;
     x: number;
     y: number;
     width: number;
@@ -233,21 +237,33 @@ export type BoardNodeCreateInput<Props extends JsonValue = JsonValue> = Omit<Boa
 };
 
 // @public (undocumented)
-export type BoardNodePatch<Props extends JsonValue = JsonValue> = Partial<Pick<BoardNode<Props>, "name" | "x" | "y" | "width" | "height" | "rotation" | "zIndex" | "locked" | "visible" | "assetRefs" | "fit" | "props">>;
+export type BoardNodePatch<Props extends JsonValue = JsonValue> = Partial<Pick<BoardNode<Props>, "name" | "x" | "y" | "width" | "height" | "rotation" | "zIndex" | "locked" | "visible" | "assetRefs" | "fit" | "props">> & {
+    parentId?: string | null;
+};
 
 // @public (undocumented)
 export class BoardNodesController {
     constructor(core: BoardCore);
+    ancestorsOf(nodeId: string): ReadonlyArray<Readonly<BoardNode>>;
+    childrenOf(parentId: string): ReadonlyArray<Readonly<BoardNode>>;
     // (undocumented)
     convert<Props extends JsonValue>(nodeId: string, input: BoardNodeConvertInput<Props>): Readonly<BoardNode<Props>>;
     // (undocumented)
     create<Props extends JsonValue>(input: BoardNodeCreateInput<Props>): Readonly<BoardNode<Props>>;
+    descendantsOf(parentId: string): ReadonlyArray<Readonly<BoardNode>>;
+    expandContainerToFit(containerId: string, padding?: ContainerPadding): boolean;
     // (undocumented)
     get<Props extends JsonValue = JsonValue>(nodeId: string): Readonly<BoardNode<Props>> | undefined;
+    hitTest(worldPoint: Point, options?: NodeHitTestOptions): Readonly<BoardNode> | undefined;
+    isContainer(nodeOrType: string | Readonly<BoardNode>): boolean;
     // (undocumented)
     list(filter?: NodeListFilter): ReadonlyArray<Readonly<BoardNode>>;
+    queryBounds(rect: WorldBounds, options?: NodeBoundsQueryOptions): ReadonlyArray<Readonly<BoardNode>>;
     // (undocumented)
-    remove(nodeId: string): Readonly<BoardNode>;
+    remove(nodeId: string, options?: NodeRemoveOptions): Readonly<BoardNode>;
+    reparent(nodeIds: readonly string[], parentId: string | null, options?: {
+        expandContainer?: boolean;
+    }): void;
     resize<Props extends JsonValue>(nodeId: string, request: NodeResizeRequest): Readonly<BoardNode<Props>>;
     // (undocumented)
     update<Props extends JsonValue>(nodeId: string, patch: BoardNodePatch<Props>): Readonly<BoardNode<Props>>;
@@ -303,6 +319,12 @@ export type ConnectionCurve = {
 };
 
 // @public (undocumented)
+export type ConnectionEdgeVisual = {
+    state?: ConnectionVisualState;
+    style?: Partial<ConnectionStyle>;
+};
+
+// @public (undocumented)
 export class ConnectionNotFoundError extends PixiBoardCoreError {
     constructor(connectionId: string);
 }
@@ -325,7 +347,40 @@ export class ConnectionValidationError extends PixiBoardCoreError {
 }
 
 // @public
+export type ConnectionVisualState = "idle" | "pending" | "running" | "cached" | "error";
+
+// @public (undocumented)
+export type ContainerPadding = {
+    top?: number;
+    right?: number;
+    bottom?: number;
+    left?: number;
+};
+
+// @public
 export type ContentFit = "contain" | "cover" | "stretch";
+
+// @public
+export class CoreSpatialIndex {
+    constructor(cellSize?: number);
+    // (undocumented)
+    insert(item: CoreSpatialItem): void;
+    // (undocumented)
+    query(bounds: WorldBounds): Set<string>;
+    // (undocumented)
+    queryPoint(point: Point): Set<string>;
+    // (undocumented)
+    rebuild(items: readonly CoreSpatialItem[]): void;
+    // (undocumented)
+    remove(id: string): void;
+    // (undocumented)
+    update(item: CoreSpatialItem): void;
+}
+
+// @public (undocumented)
+export type CoreSpatialItem = WorldBounds & {
+    id: string;
+};
 
 // @public (undocumented)
 export function createBoardCore(options?: BoardCoreOptions): BoardCore;
@@ -515,6 +570,13 @@ export type MissingNodeTypeEvent = {
     nodeIds: string[];
 };
 
+// @public (undocumented)
+export type NodeBoundsQueryOptions = {
+    filter?: (node: Readonly<BoardNode>) => boolean;
+    excludeContainers?: boolean;
+    includeHidden?: boolean;
+};
+
 // @public
 export type NodeGeometry = {
     x: number;
@@ -528,10 +590,18 @@ export type NodeGeometry = {
 export function nodeGeometry(node: Readonly<BoardNode<JsonValue>>): NodeGeometry;
 
 // @public (undocumented)
+export type NodeHitTestOptions = {
+    filter?: (node: Readonly<BoardNode>) => boolean;
+    preferChildren?: boolean;
+    includeHidden?: boolean;
+};
+
+// @public (undocumented)
 export type NodeListFilter = {
     ids?: string[];
     types?: string[];
     type?: string;
+    parentId?: string | null;
     bounds?: WorldBounds;
     visible?: boolean;
     selected?: boolean;
@@ -542,6 +612,11 @@ export type NodeListFilter = {
 export class NodeNotFoundError extends PixiBoardCoreError {
     constructor(nodeId: string);
 }
+
+// @public (undocumented)
+export type NodeRemoveOptions = {
+    cascade?: boolean;
+};
 
 // @public (undocumented)
 export type NodeResizeRequest = {
@@ -577,6 +652,8 @@ export type NodeTypeDefinition<Props extends JsonValue = JsonValue> = {
     } | undefined;
     textContent?: NodeTextContent;
     assetKinds?: readonly string[];
+    isContainer?: boolean;
+    containerPadding?: ContainerPadding;
 };
 
 // @public (undocumented)
@@ -932,6 +1009,21 @@ export type SnapResult = {
 export type SnapTargets = {
     x: SnapLine[];
     y: SnapLine[];
+};
+
+// @public (undocumented)
+export type SubgraphCloneOptions = {
+    offset?: Point;
+    targetParentId?: string | null;
+    includeDescendants?: boolean;
+    copyConnections?: boolean;
+};
+
+// @public (undocumented)
+export type SubgraphCloneResult = {
+    nodes: ReadonlyArray<Readonly<BoardNode>>;
+    connections: ReadonlyArray<BoardConnection>;
+    idMap: Map<string, string>;
 };
 
 // @public

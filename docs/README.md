@@ -46,6 +46,7 @@
 - [adr/0020-motion-preference.md](adr/0020-motion-preference.md)
 - [adr/0021-canvas-map-and-content-replace.md](adr/0021-canvas-map-and-content-replace.md)
 - [adr/0022-text-sticky-node.md](adr/0022-text-sticky-node.md)
+- [adr/0023-workflow-primitives.md](adr/0023-workflow-primitives.md)
 
 ## 完成定义
 

@@ -6,13 +6,20 @@ import {
   type ConnectionCurve,
   type ConnectionStyle,
 } from "@pixi-board/renderer-pixi";
-import { readConnections, rotatedRectBounds, type BoardConnection } from "@pixi-board/core";
+import {
+  readConnections,
+  rotatedRectBounds,
+  type BoardConnection,
+  type ConnectionEdgeVisual,
+  type ConnectionVisualState,
+} from "@pixi-board/core";
 import { leaveGhost } from "./overlay-exit";
 import type { BoardDocument, BoardNode, JsonValue, PixiBoard, Point } from "./types";
 
-export type { ConnectionCurve, ConnectionStyle } from "@pixi-board/core";
+export type { ConnectionCurve, ConnectionEdgeVisual, ConnectionStyle, ConnectionVisualState } from "@pixi-board/core";
 export type { ConnectionAnimation } from "@pixi-board/renderer-pixi";
 export type { BoardConnection } from "@pixi-board/core";
+export type ConnectionRuleResult = boolean | { ok: boolean; reason?: string };
 /** A connection drag released over empty canvas (no node under the pointer). */
 export type ConnectionDropInfo = {
   /** Node the drag started from. */
@@ -31,6 +38,12 @@ export type ConnectionsOptions = {
   persistSettings?: boolean;
   /** The host can restrict gestures to its current selection tool. */
   canInteract?: () => boolean;
+  /** Optional gate deciding whether a node may show a source port and start a connection drag. */
+  canStartConnection?: (sourceId: string) => boolean;
+  /** Optional validator deciding whether `sourceId -> targetId` is allowed (e.g. same container, acyclic). */
+  canConnect?: (sourceId: string, targetId: string) => ConnectionRuleResult;
+  /** Optional default `kind` tag assigned to newly created connections. */
+  defaultKind?: string | ((sourceId: string, targetId: string) => string | undefined);
   /** Native node media surfaces rendered outside the canvas element. */
   interactionOverlays?: readonly HTMLElement[];
   /**
@@ -50,7 +63,7 @@ export type ConnectionsOptions = {
 };
 
 type ConnectionSettings = { enabled?: boolean; style?: Partial<ConnectionStyle> };
-type ConnectionDrag = { source: string; pointerId: number; point: Point; client: Point };
+type ConnectionDrag = { source: string; pointerId: number; point: Point; client: Point; invalid?: boolean };
 
 const PREVIEW_ID = "__connection_preview__";
 const PORT_OFFSET = 7;
@@ -106,8 +119,21 @@ export async function attachConnections(board: PixiBoard, options: ConnectionsOp
   overlay.appendChild(port);
 
   const canInteract = () => !destroyed && enabled && !spacePressed && (options.canInteract?.() ?? true);
-  const canConnect = (node: Readonly<BoardNode> | undefined): node is Readonly<BoardNode> =>
+  const canConnectNode = (node: Readonly<BoardNode> | undefined): node is Readonly<BoardNode> =>
     !!node && node.visible !== false && node.locked !== true;
+  const canStartFrom = (node: Readonly<BoardNode> | undefined): node is Readonly<BoardNode> =>
+    canConnectNode(node) && (options.canStartConnection ? options.canStartConnection(node.id) : true);
+  const allowsEdge = (sourceId: string, targetId: string): boolean => {
+    if (sourceId === targetId) return false;
+    if (!options.canConnect) return true;
+    const verdict = options.canConnect(sourceId, targetId);
+    return typeof verdict === "boolean" ? verdict : verdict.ok;
+  };
+  const resolveKind = (sourceId: string, targetId: string, explicitKind?: string): string | undefined => {
+    if (explicitKind !== undefined) return explicitKind;
+    if (typeof options.defaultKind === "function") return options.defaultKind(sourceId, targetId);
+    return options.defaultKind;
+  };
   const anchor = (node: Readonly<BoardNode>, right: boolean): Point => {
     const x = right ? node.width : 0;
     const y = node.height / 2;
@@ -134,7 +160,7 @@ export async function attachConnections(board: PixiBoard, options: ConnectionsOp
   };
   const projectPort = () => {
     const node = hover ? nodes.get(hover) : undefined;
-    const display = canInteract() && canConnect(node) && !drag ? "block" : "none";
+    const display = canInteract() && canStartFrom(node) && !drag ? "block" : "none";
     if (display === "none" && port.style.display === "block") leaveGhost(port, options.exitDuration, board.motion.reduced(), overlay);
     port.style.display = display;
     if (!node) return;
@@ -146,7 +172,7 @@ export async function attachConnections(board: PixiBoard, options: ConnectionsOp
   const flush = () => {
     frame = 0;
     if (destroyed) return;
-    if (drag && (!canInteract() || !canConnect(nodes.get(drag.source)))) drag = undefined;
+    if (drag && (!canInteract() || !canStartFrom(nodes.get(drag.source)))) drag = undefined;
     for (const id of dirty) {
       const edge = edges.get(id);
       // Deleted edges were already handed to the layer by synchronize (which may retract them).
@@ -158,8 +184,10 @@ export async function attachConnections(board: PixiBoard, options: ConnectionsOp
     dirty.clear();
     const source = drag && nodes.get(drag.source);
     if (drag && source) {
+      layer.setEdgeVisual?.(PREVIEW_ID, drag.invalid ? { state: "error" } : undefined);
       layer.upsert({ id: PREVIEW_ID, start: anchor(source, true), end: drag.point });
     } else {
+      layer.setEdgeVisual?.(PREVIEW_ID, undefined);
       layer.remove(PREVIEW_ID);
     }
     layer.setSelected(selected);
@@ -240,10 +268,16 @@ export async function attachConnections(board: PixiBoard, options: ConnectionsOp
     // committed or rolled back. Never publish a draft into the live render cache.
     queueMicrotask(() => { if (!destroyed) synchronize(true); });
   };
-  const create = (source: string, target: string): BoardConnection | undefined => {
-    if (destroyed || source === target || !canConnect(board.nodes.get(source)) || !canConnect(board.nodes.get(target))) return;
+  const create = (source: string, target: string, kind?: string): BoardConnection | undefined => {
+    if (destroyed || source === target || !canConnectNode(board.nodes.get(source)) || !canConnectNode(board.nodes.get(target))) return;
+    if (!allowsEdge(source, target)) return;
+    const resolvedKind = resolveKind(source, target, kind);
     // Endpoint checks, de-duplication and history live in core (ADR 0017).
-    const edge = board.connections.create({ source, target });
+    const edge = board.connections.create({
+      source,
+      target,
+      ...(resolvedKind === undefined ? {} : { kind: resolvedKind }),
+    });
     afterWrite();
     return edge;
   };
@@ -284,6 +318,7 @@ export async function attachConnections(board: PixiBoard, options: ConnectionsOp
   const hasModifiers = (event: PointerEvent) => event.altKey || event.shiftKey || event.ctrlKey || event.metaKey;
   const hitNode = (point: Point): Readonly<BoardNode> | undefined => {
     let found: Readonly<BoardNode> | undefined;
+    let foundNonContainer = false;
     for (const id of nodeIndex.queryPoint(point)) {
       const node = nodes.get(id);
       if (!node || node.visible === false) continue;
@@ -293,7 +328,19 @@ export async function attachConnections(board: PixiBoard, options: ConnectionsOp
       const dy = point.y - node.y;
       const x = dx * c + dy * s;
       const y = -dx * s + dy * c;
-      if (x >= 0 && x <= node.width && y >= 0 && y <= node.height && (!found || node.zIndex > found.zIndex || (node.zIndex === found.zIndex && (nodeOrder.get(node.id) ?? -1) > (nodeOrder.get(found.id) ?? -1)))) found = node;
+      if (x < 0 || x > node.width || y < 0 || y > node.height) continue;
+      const nonContainer = !board.nodes.isContainer?.(node);
+      if (
+        !found ||
+        (nonContainer && !foundNonContainer) ||
+        (nonContainer === foundNonContainer && (
+          node.zIndex > found.zIndex ||
+          (node.zIndex === found.zIndex && (nodeOrder.get(node.id) ?? -1) > (nodeOrder.get(found.id) ?? -1))
+        ))
+      ) {
+        found = node;
+        foundNonContainer = nonContainer;
+      }
     }
     return found;
   };
@@ -305,7 +352,7 @@ export async function attachConnections(board: PixiBoard, options: ConnectionsOp
 
   listen<PointerEvent>(port, "pointerdown", event => {
     if (event.defaultPrevented || !canInteract() || !withinSurface(event) || !hover || event.button !== 0 || hasModifiers(event)) return;
-    if (!canConnect(nodes.get(hover))) return;
+    if (!canStartFrom(nodes.get(hover))) return;
     event.preventDefault();
     // Only the dedicated port owns this gesture. Never block other SDK listeners
     // with stopImmediatePropagation on the canvas or window.
@@ -325,8 +372,14 @@ export async function attachConnections(board: PixiBoard, options: ConnectionsOp
       return;
     }
     if (drag) {
-      if (!canConnect(nodes.get(drag.source))) drag = undefined;
-      else drag.point = board.viewport.toWorld(screen(event));
+      if (!canStartFrom(nodes.get(drag.source))) {
+        drag = undefined;
+      } else {
+        const point = board.viewport.toWorld(screen(event));
+        drag.point = point;
+        const target = hitNode(point);
+        drag.invalid = !!target && (!canConnectNode(target) || !allowsEdge(drag.source, target.id));
+      }
       schedule();
       return;
     }
@@ -337,11 +390,11 @@ export async function attachConnections(board: PixiBoard, options: ConnectionsOp
     }
     const hovered = hover ? nodes.get(hover) : undefined;
     // Bridge the 7px gap between the node edge and the source port in screen pixels.
-    const point = hovered && canConnect(hovered) ? portPosition(hovered) : undefined;
+    const point = hovered && canStartFrom(hovered) ? portPosition(hovered) : undefined;
     const nearPort = point && Math.hypot(event.clientX - point.x, event.clientY - point.y) <= PORT_HOVER_RADIUS;
     if (!nearPort) {
       const node = hitNode(board.viewport.toWorld(screen(event)));
-      hover = canConnect(node) ? node.id : undefined;
+      hover = canStartFrom(node) ? node.id : undefined;
     }
     schedule();
   });
@@ -353,8 +406,9 @@ export async function attachConnections(board: PixiBoard, options: ConnectionsOp
     if (event.type === "pointerup" && canInteract() && withinSurface(event) && isCanvasTarget(event.target) && !hasModifiers(event)) {
       const point = board.viewport.toWorld(screen(event));
       const target = hitNode(point);
-      if (canConnect(target)) create(source, target.id);
-      else if (!target && Math.hypot(event.clientX - client.x, event.clientY - client.y) >= DROP_MIN_DISTANCE) {
+      if (canConnectNode(target)) {
+        if (allowsEdge(source, target.id)) create(source, target.id);
+      } else if (!target && Math.hypot(event.clientX - client.x, event.clientY - client.y) >= DROP_MIN_DISTANCE) {
         dropped = { source, point, client: { x: event.clientX, y: event.clientY } };
       }
     }
@@ -499,6 +553,21 @@ export async function attachConnections(board: PixiBoard, options: ConnectionsOp
     getStyle: () => ({ ...style }),
     isEnabled: () => enabled,
     list: () => [...readEdges().values()].map(edge => ({ ...edge })),
+    /** Ephemeral per-edge visual state/style (never touches document revision). */
+    setEdgeVisual(id: string, visual?: ConnectionEdgeVisual): void {
+      if (destroyed) return;
+      layer.setEdgeVisual?.(id, visual);
+    },
+    setEdgeVisuals(
+      visuals: ReadonlyMap<string, ConnectionEdgeVisual> | Record<string, ConnectionEdgeVisual | undefined>,
+    ): void {
+      if (destroyed) return;
+      layer.setEdgeVisuals?.(visuals);
+    },
+    clearEdgeVisuals(): void {
+      if (destroyed) return;
+      layer.clearEdgeVisuals?.();
+    },
     /** Copies only internal edges, independently of the rendering preference. */
     copyWithin(nodeIds: Iterable<string>): BoardConnection[] {
       const included = new Set(nodeIds);
@@ -515,7 +584,11 @@ export async function attachConnections(board: PixiBoard, options: ConnectionsOp
         const target = idMap.get(connection.target);
         if (source === undefined || target === undefined || source === target) continue;
         if (!board.nodes.get(source) || !board.nodes.get(target)) continue;
-        board.connections.create({ source, target }); // core skips same-direction duplicates
+        board.connections.create({
+          source,
+          target,
+          ...(connection.kind === undefined ? {} : { kind: connection.kind }),
+        }); // core skips same-direction duplicates
         pasted = true;
       }
       if (pasted) afterWrite();

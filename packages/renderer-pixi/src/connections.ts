@@ -2,8 +2,8 @@ import { Container, Graphics } from "pixi.js";
 import { GridSpatialIndex } from "./spatial";
 import type { Point, WorldBounds } from "@pixi-board/core";
 
-import type { ConnectionCurve, ConnectionStyle } from "@pixi-board/core";
-export type { ConnectionCurve, ConnectionStyle } from "@pixi-board/core";
+import type { ConnectionCurve, ConnectionEdgeVisual, ConnectionStyle, ConnectionVisualState } from "@pixi-board/core";
+export type { ConnectionCurve, ConnectionEdgeVisual, ConnectionStyle, ConnectionVisualState } from "@pixi-board/core";
 
 export const defaultConnectionStyle: ConnectionStyle = {
   startColor: "#6366f1",
@@ -43,6 +43,8 @@ export class ConnectionRenderLayer {
   private animation: ConnectionAnimation = {};
   private reducedMotion: () => boolean = prefersReducedMotion;
   private readonly progress = new Map<string, Progress>();
+  private readonly edgeVisuals = new Map<string, ConnectionEdgeVisual>();
+  private readonly runningIds = new Set<string>();
   private frame = 0;
 
   constructor(private invalidate: () => void, private detach: () => void) {
@@ -78,6 +80,73 @@ export class ConnectionRenderLayer {
     this.invalidate();
   }
 
+  /** Sets or clears ephemeral per-edge visual state/style without touching document revision. */
+  setEdgeVisual(id: string, visual?: ConnectionEdgeVisual): void {
+    if (this.destroyed) return;
+    this.applyEdgeVisual(id, visual);
+    const entry = this.entries.get(id);
+    if (entry) this.draw(entry, id === this.selected);
+    this.invalidate();
+    this.syncRunningLoop();
+  }
+
+  /** Batch updates ephemeral per-edge visual states/styles in a single redraw. */
+  setEdgeVisuals(
+    visuals: ReadonlyMap<string, ConnectionEdgeVisual> | Record<string, ConnectionEdgeVisual | undefined>,
+  ): void {
+    if (this.destroyed) return;
+    const pairs: Iterable<[string, ConnectionEdgeVisual | undefined]> =
+      visuals instanceof Map ? visuals.entries() : Object.entries(visuals);
+    for (const [id, visual] of pairs) {
+      this.applyEdgeVisual(id, visual);
+      const entry = this.entries.get(id);
+      if (entry) this.draw(entry, id === this.selected);
+    }
+    this.invalidate();
+    this.syncRunningLoop();
+  }
+
+  /** Clears all per-edge ephemeral visual overrides and stops running flow animations. */
+  clearEdgeVisuals(): void {
+    if (this.destroyed || this.edgeVisuals.size === 0) return;
+    const touched = [...this.edgeVisuals.keys()];
+    this.edgeVisuals.clear();
+    this.runningIds.clear();
+    for (const id of touched) {
+      const entry = this.entries.get(id);
+      if (entry) this.draw(entry, id === this.selected);
+    }
+    this.invalidate();
+  }
+
+  private applyEdgeVisual(id: string, visual?: ConnectionEdgeVisual): void {
+    if (!visual || (visual.state === undefined && visual.style === undefined) || (visual.state === "idle" && visual.style === undefined)) {
+      this.edgeVisuals.delete(id);
+      this.runningIds.delete(id);
+      return;
+    }
+    this.edgeVisuals.set(id, {
+      ...(visual.state === undefined ? {} : { state: visual.state }),
+      ...(visual.style === undefined ? {} : { style: { ...visual.style } }),
+    });
+    if (visual.state === "running") this.runningIds.add(id);
+    else this.runningIds.delete(id);
+  }
+
+  private hasVisibleRunning(): boolean {
+    if (this.runningIds.size === 0 || !this.visible) return false;
+    for (const id of this.runningIds) {
+      if (this.entries.has(id) && this.visibleIds.has(id)) return true;
+    }
+    return false;
+  }
+
+  private syncRunningLoop(): void {
+    if (this.hasVisibleRunning() && !this.reducedMotion() && typeof requestAnimationFrame === "function") {
+      this.schedule();
+    }
+  }
+
   setVisibleBounds(bounds?: WorldBounds): void {
     if (this.destroyed) return;
     this.bounds = bounds ? { ...bounds } : undefined;
@@ -96,6 +165,7 @@ export class ConnectionRenderLayer {
       if (entry) entry.view.visible = next.has(id);
     }
     this.visibleIds = next;
+    this.syncRunningLoop();
   }
 
   /** Reveal new connections along their path, retract removed ones back to the source. */
@@ -165,19 +235,29 @@ export class ConnectionRenderLayer {
 
   private tick(now: number): void {
     this.frame = 0;
+    const drawn = new Set<string>();
     for (const [id, item] of [...this.progress]) {
       const entry = this.entries.get(id);
       const duration = item.mode === "in" ? this.animation.reveal ?? 0 : this.animation.retract ?? 0;
       if (!entry || duration <= 0 || now - item.start >= duration) {
         this.progress.delete(id);
         if (item.mode === "out") this.disposeEntry(id);
-        else if (entry) this.draw(entry, id === this.selected);
+        else if (entry) { this.draw(entry, id === this.selected, now); drawn.add(id); }
         continue;
       }
-      this.draw(entry, id === this.selected);
+      this.draw(entry, id === this.selected, now);
+      drawn.add(id);
+    }
+    const animateRunning = !this.reducedMotion();
+    if (animateRunning && this.visible) {
+      for (const id of this.runningIds) {
+        if (drawn.has(id) || !this.visibleIds.has(id)) continue;
+        const entry = this.entries.get(id);
+        if (entry) this.draw(entry, id === this.selected, now);
+      }
     }
     this.invalidate();
-    if (this.progress.size) this.schedule();
+    if (this.progress.size > 0 || (animateRunning && this.hasVisibleRunning())) this.schedule();
   }
 
   /** Length drawn right now: the whole path unless it is revealing or retracting. */
@@ -218,8 +298,10 @@ export class ConnectionRenderLayer {
   destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
-    if (this.frame) cancelAnimationFrame(this.frame);
+    if (this.frame) globalThis.cancelAnimationFrame?.(this.frame);
     this.progress.clear();
+    this.edgeVisuals.clear();
+    this.runningIds.clear();
     for (const id of this.entries.keys()) this.disposeEntry(id);
     this.detach();
     this.container.destroy({ children: true });
@@ -247,11 +329,28 @@ export class ConnectionRenderLayer {
     };
   }
 
-  private draw(entry: ConnectionEntry, selected: boolean): void {
+  private effectiveStyleFor(id: string): { style: ConnectionStyle; state: ConnectionVisualState } {
+    const visual = this.edgeVisuals.get(id);
+    const state: ConnectionVisualState = visual?.state ?? "idle";
+    let base: ConnectionStyle = this.style;
+    if (state === "pending") {
+      base = { ...base, lineType: "dashed", startOpacity: base.startOpacity * 0.55, endOpacity: base.endOpacity * 0.55 };
+    } else if (state === "cached") {
+      base = { ...base, startOpacity: base.startOpacity * 0.72, endOpacity: base.endOpacity * 0.72 };
+    } else if (state === "error") {
+      base = { ...base, startColor: "#ef4444", endColor: "#ef4444", width: Math.max(base.width, 2.2) };
+    }
+    return {
+      state,
+      style: visual?.style ? normalizeConnectionStyle({ ...base, ...visual.style }) : base,
+    };
+  }
+
+  private draw(entry: ConnectionEntry, selected: boolean, now = performance.now()): void {
     const { view, length } = entry;
     const shown = this.shownLength(entry);
     const points = shown < length ? truncatePath(entry.points, shown) : entry.points;
-    const style = this.style;
+    const { style, state } = this.effectiveStyleFor(entry.id);
     view.clear();
     if (length === 0) return;
     const startColor = parseInt(style.startColor.slice(1), 16);
@@ -309,7 +408,31 @@ export class ConnectionRenderLayer {
         }
       }
     }
+
+    // Running flow pulses: two lightweight dots gliding along the cached samples.
+    if (state === "running" && shown > 0 && !this.reducedMotion()) {
+      const speedPxPerMs = 0.14;
+      const offset = (now * speedPxPerMs) % shown;
+      const pulseRadius = Math.max(2.6, style.width * 1.45);
+      for (const shift of [0, shown * 0.5]) {
+        const d = (offset + shift) % shown;
+        const p = samplePointAt(points, d);
+        view.circle(p.x, p.y, pulseRadius).fill({ color: endColor, alpha: 0.95 });
+        view.circle(p.x, p.y, pulseRadius * 0.45).fill({ color: 0xffffff, alpha: 0.9 });
+      }
+    }
   }
+}
+
+function samplePointAt(points: readonly PathSample[], distance: number): Point {
+  let lo = 0;
+  let hi = points.length - 1;
+  while (lo + 1 < hi) {
+    const mid = (lo + hi) >> 1;
+    if (points[mid]!.distance < distance) lo = mid;
+    else hi = mid;
+  }
+  return pointAtDistance(points[lo]!, points[hi]!, distance);
 }
 
 function sampleCurve(curve: ConnectionCurve): PathSample[] {

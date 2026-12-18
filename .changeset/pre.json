@@ -38,6 +38,7 @@
     "site-import-model-preview-fixes",
     "snapping-motion-grid",
     "text-sticky-node",
-    "viewport-virtualization-lod"
+    "viewport-virtualization-lod",
+    "workflow-primitives"
   ]
 }

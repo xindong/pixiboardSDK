@@ -70,6 +70,8 @@ export function validateDocument(
     return validated;
   });
 
+  validateParentLinks(nodes);
+
   if (value.viewport !== undefined) validateViewport(value.viewport, "document.viewport");
   if (value.metadata !== undefined && !isRecord(value.metadata)) {
     throw new DocumentValidationError("document.metadata must be an object");
@@ -107,6 +109,12 @@ export function validateNode(input: unknown, path = "node"): BoardNode {
   }
   if (input.name !== undefined && typeof input.name !== "string") {
     throw new DocumentValidationError(`${path}.name must be a string`);
+  }
+  if (input.parentId !== undefined && (typeof input.parentId !== "string" || !input.parentId.trim())) {
+    throw new DocumentValidationError(`${path}.parentId must be a non-empty string`);
+  }
+  if (input.parentId === id) {
+    throw new NodeValidationError(`${path}.parentId cannot reference itself`, { nodeId: id, nodeType: type });
   }
   if (input.locked !== undefined && typeof input.locked !== "boolean") {
     throw new DocumentValidationError(`${path}.locked must be a boolean`);
@@ -191,4 +199,30 @@ function readFiniteNumber(record: Record<string, unknown>, key: string, path: st
     throw new DocumentValidationError(`${path}.${key} must be a finite number`);
   }
   return value;
+}
+
+function validateParentLinks(nodes: readonly BoardNode[]): void {
+  const byId = new Map<string, BoardNode>();
+  for (const node of nodes) byId.set(node.id, node);
+  for (const node of nodes) {
+    if (node.parentId === undefined) continue;
+    if (!byId.has(node.parentId)) {
+      throw new NodeValidationError(`Parent node not found: ${node.parentId}`, {
+        nodeId: node.id,
+        nodeType: node.type,
+      });
+    }
+    const visited = new Set<string>([node.id]);
+    let cursor: string | undefined = node.parentId;
+    while (cursor !== undefined) {
+      if (visited.has(cursor)) {
+        throw new NodeValidationError(`Cyclic parentId reference involving node ${node.id}`, {
+          nodeId: node.id,
+          nodeType: node.type,
+        });
+      }
+      visited.add(cursor);
+      cursor = byId.get(cursor)?.parentId;
+    }
+  }
 }

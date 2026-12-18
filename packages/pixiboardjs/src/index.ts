@@ -336,9 +336,32 @@ class PixiBoardFacade implements PixiBoard {
         this.core.nodes.convert<Props>(nodeId, input);
         return this.node<Props>(nodeId);
       },
-      remove: (nodeId) => this.removeNode(nodeId),
+      remove: (nodeId, removeOptions) => this.removeNode(nodeId, removeOptions),
       get: <Props extends JsonValue = JsonValue>(nodeId: string) => this.getNode<Props>(nodeId),
       list: (filter = {}) => { this.assertAlive(); return this.core.nodes.list(filter); },
+      childrenOf: (parentId) => { this.assertAlive(); return this.core.nodes.childrenOf(parentId); },
+      descendantsOf: (parentId) => { this.assertAlive(); return this.core.nodes.descendantsOf(parentId); },
+      ancestorsOf: (nodeId) => { this.assertAlive(); return this.core.nodes.ancestorsOf(nodeId); },
+      reparent: (nodeIds, parentId, reparentOptions) => {
+        this.assertAlive();
+        this.core.nodes.reparent(nodeIds, parentId, reparentOptions);
+      },
+      expandContainerToFit: (containerId, padding) => {
+        this.assertAlive();
+        return this.core.nodes.expandContainerToFit(containerId, padding);
+      },
+      isContainer: (nodeOrType) => {
+        this.assertAlive();
+        return this.core.nodes.isContainer(nodeOrType);
+      },
+      hitTest: (worldPoint, hitOptions) => {
+        this.assertAlive();
+        return this.core.nodes.hitTest(worldPoint, hitOptions);
+      },
+      queryBounds: (rect, queryOptions) => {
+        this.assertAlive();
+        return this.core.nodes.queryBounds(rect, queryOptions);
+      },
     };
     this.nodeTypes = {
       register: <Props extends JsonValue, State = unknown>(
@@ -385,6 +408,9 @@ class PixiBoardFacade implements PixiBoard {
       snapTargets: (exclude, around) => this.snapTargets(exclude, around),
       nodeBounds: (nodeId) => (this.core.nodes.get(nodeId) ? this.core.getBounds(nodeId) : undefined),
       emitGuides: (guides) => { if (!this.signal.aborted) this.events.emit("snap:guides", { guides }); },
+      descendantsOf: (nodeId) => this.core.nodes.descendantsOf(nodeId).map((n) => n.id),
+      ancestorsOf: (nodeId) => this.core.nodes.ancestorsOf(nodeId).map((n) => n.id),
+      expandContainerToFit: (containerId) => this.core.nodes.expandContainerToFit(containerId),
     }, this.options.transform ?? {});
     this.transform = {
       handles: () => { this.assertAlive(); return this.transformController.handles(); },
@@ -508,6 +534,16 @@ class PixiBoardFacade implements PixiBoard {
     return this.renderer?.visibleNodeIds?.();
   }
 
+  invalidateNode(nodeId: string): void {
+    this.assertAlive();
+    this.renderer?.invalidateNode?.(nodeId);
+  }
+
+  cloneSubgraph(nodeIds: readonly string[], options?: Parameters<BoardCore["cloneSubgraph"]>[1]) {
+    this.assertAlive();
+    return this.core.cloneSubgraph(nodeIds, options);
+  }
+
   transaction<Result>(label: string, operation: () => Result, options = {}): Result {
     this.assertAlive();
     return this.core.transaction(label, () => {
@@ -553,9 +589,9 @@ class PixiBoardFacade implements PixiBoard {
     else this.transaction("Update node attrs", () => this.updateNode(nodeId, patch));
   }
 
-  removeNode(nodeId: string): void {
+  removeNode(nodeId: string, options?: Parameters<BoardCore["nodes"]["remove"]>[1]): void {
     this.assertAlive();
-    this.core.nodes.remove(nodeId);
+    this.core.nodes.remove(nodeId, options);
   }
 
   private async registerNodeType<Props extends JsonValue, State = unknown>(
