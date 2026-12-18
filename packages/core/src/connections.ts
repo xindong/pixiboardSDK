@@ -2,8 +2,8 @@ import type { BoardCore } from "./core";
 import { ConnectionNotFoundError, ConnectionValidationError, NodeNotFoundError } from "./errors";
 
 /** A directed relationship between two nodes, stored flat in `metadata.connections` (ADR 0017). */
-export type BoardConnection = { id: string; source: string; target: string };
-export type BoardConnectionCreateInput = { source: string; target: string; id?: string };
+export type BoardConnection = { id: string; source: string; target: string; kind?: string };
+export type BoardConnectionCreateInput = { source: string; target: string; id?: string; kind?: string };
 
 /** The metadata key that holds connections. Reserved by the SDK (ADR 0017). */
 export const CONNECTIONS_METADATA_KEY = "connections";
@@ -12,7 +12,8 @@ const isConnection = (value: unknown): value is BoardConnection =>
   !!value && typeof value === "object" && !Array.isArray(value) &&
   typeof (value as BoardConnection).id === "string" &&
   typeof (value as BoardConnection).source === "string" &&
-  typeof (value as BoardConnection).target === "string";
+  typeof (value as BoardConnection).target === "string" &&
+  ((value as BoardConnection).kind === undefined || typeof (value as BoardConnection).kind === "string");
 
 /**
  * Reads connections from document metadata without validating endpoints.
@@ -21,7 +22,9 @@ const isConnection = (value: unknown): value is BoardConnection =>
 export function readConnections(metadata: Record<string, unknown> | undefined): BoardConnection[] {
   const values = metadata?.[CONNECTIONS_METADATA_KEY];
   return Array.isArray(values)
-    ? values.filter(isConnection).map(({ id, source, target }) => ({ id, source, target }))
+    ? values.filter(isConnection).map(({ id, source, target, kind }) =>
+        kind === undefined ? { id, source, target } : { id, source, target, kind },
+      )
     : [];
 }
 
@@ -69,9 +72,12 @@ export class BoardConnectionsController {
     const current = this.raw();
     const existing = current.find((edge) => edge.source === source && edge.target === target);
     if (existing) return { ...existing };
+    if (input.kind !== undefined && (typeof input.kind !== "string" || !input.kind.trim())) {
+      throw new ConnectionValidationError("Connection kind must be a non-empty string");
+    }
     const id = input.id ?? this.createId({ kind: "connection", source, target });
     if (current.some((edge) => edge.id === id)) throw new ConnectionValidationError(`Connection id already exists: ${id}`);
-    const edge = { id, source, target };
+    const edge: BoardConnection = input.kind === undefined ? { id, source, target } : { id, source, target, kind: input.kind };
     this.write([...current, edge]);
     return { ...edge };
   }

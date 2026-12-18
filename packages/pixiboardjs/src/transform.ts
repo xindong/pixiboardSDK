@@ -49,6 +49,12 @@ export type TransformHost = {
   nodeBounds?(nodeId: string): WorldBounds | undefined;
   /** Publishes the live gesture's guides; an empty list clears them. */
   emitGuides?(guides: SnapGuide[]): void;
+  /** All descendant ids of a container node (for moving containers together with children). */
+  descendantsOf?(nodeId: string): readonly string[];
+  /** Ancestor container ids of a node (excluded from snap targets and auto-expanded during child moves). */
+  ancestorsOf?(nodeId: string): readonly string[];
+  /** Expands a container (and any enclosing ancestors) to fit its children inside the active transaction. */
+  expandContainerToFit?(containerId: string): boolean;
 };
 
 export type TransformControllerOptions = {
@@ -157,18 +163,55 @@ export class TransformController {
 
   beginMove(nodeIds?: Iterable<string>): MoveSession | undefined {
     this.session?.commit();
-    const ids = nodeIds ? [...new Set(nodeIds)] : this.host.selection();
-    const nodes = ids
+    const rawIds = nodeIds ? [...new Set(nodeIds)] : this.host.selection();
+    const rawSet = new Set(rawIds);
+    // Deduplicate: if both a container and any of its descendants are selected,
+    // keep only the topmost roots so descendants are never moved twice.
+    const rootNodes = rawIds
+      .filter((id) => !(this.host.ancestorsOf?.(id) ?? []).some((ancId) => rawSet.has(ancId)))
       .map((id) => this.host.getNode(id))
       .filter((node): node is Readonly<BoardNode<JsonValue>> => node !== undefined && !node.locked);
-    if (nodes.length === 0) return undefined;
-    const start = unionBounds(nodes.map((node) => this.host.nodeBounds?.(node.id) ?? rectOf(node)));
+    if (rootNodes.length === 0) return undefined;
+
+    // Collect all moving nodes: selected roots + unlocked descendants of any moving container.
+    const movingMap = new Map<string, Readonly<BoardNode<JsonValue>>>();
+    for (const root of rootNodes) {
+      movingMap.set(root.id, root);
+      for (const descId of this.host.descendantsOf?.(root.id) ?? []) {
+        if (movingMap.has(descId)) continue;
+        const desc = this.host.getNode(descId);
+        if (desc && !desc.locked) movingMap.set(desc.id, desc);
+      }
+    }
+    const movingNodes = [...movingMap.values()];
+
+    // Enclosing ancestor containers of moving roots: exclude from snap targets
+    // (avoid self-snapping jitter) and capture their original geometry so
+    // auto-expansion during child drags rolls back cleanly on cancel().
+    const ancestorIds = new Set<string>();
+    const directParentIds = new Set<string>();
+    for (const root of rootNodes) {
+      if (root.parentId && !movingMap.has(root.parentId)) directParentIds.add(root.parentId);
+      for (const ancId of this.host.ancestorsOf?.(root.id) ?? []) {
+        if (!movingMap.has(ancId)) ancestorIds.add(ancId);
+      }
+    }
+    const ancestorOrigins: Array<{ id: string; x: number; y: number; width: number; height: number }> = [];
+    for (const ancId of ancestorIds) {
+      const anc = this.host.getNode(ancId);
+      if (anc) ancestorOrigins.push({ id: anc.id, x: anc.x, y: anc.y, width: anc.width, height: anc.height });
+    }
+
+    const start = unionBounds(rootNodes.map((node) => this.host.nodeBounds?.(node.id) ?? rectOf(node)));
+    const snapExclude = new Set<string>([...movingMap.keys(), ...ancestorIds]);
     const session = new ActiveMove(
       this.host,
-      nodes,
+      movingNodes,
+      [...directParentIds],
+      ancestorOrigins,
       start,
       `move:${this.host.nextId()}`,
-      new GestureSnap(this.host, new Set(nodes.map((node) => node.id)), start),
+      new GestureSnap(this.host, snapExclude, start),
       () => {
         if (this.session === session) this.session = undefined;
       },
@@ -442,6 +485,8 @@ class ActiveMove implements MoveSession {
   constructor(
     private readonly host: TransformHost,
     nodes: Array<Readonly<BoardNode<JsonValue>>>,
+    private readonly directParentIds: readonly string[],
+    private readonly ancestorOrigins: ReadonlyArray<{ id: string; x: number; y: number; width: number; height: number }>,
     private readonly start: WorldBounds,
     private readonly coalesceKey: string,
     private readonly snapper: GestureSnap,
@@ -467,6 +512,7 @@ class ActiveMove implements MoveSession {
       "Move selection",
       () => {
         for (const origin of this.origins) this.host.update(origin.id, { x: origin.x + delta.x, y: origin.y + delta.y });
+        for (const parentId of this.directParentIds) this.host.expandContainerToFit?.(parentId);
       },
       { origin: "ui", coalesceKey: this.coalesceKey },
     );
@@ -490,6 +536,11 @@ class ActiveMove implements MoveSession {
       () => {
         for (const origin of this.origins) {
           if (this.host.getNode(origin.id)) this.host.update(origin.id, { x: origin.x, y: origin.y });
+        }
+        for (const anc of this.ancestorOrigins) {
+          if (this.host.getNode(anc.id)) {
+            this.host.update(anc.id, { x: anc.x, y: anc.y, width: anc.width, height: anc.height });
+          }
         }
       },
       { origin: "ui", coalesceKey: this.coalesceKey },

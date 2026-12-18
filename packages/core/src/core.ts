@@ -1,9 +1,10 @@
-import { BoardConnectionsController } from "./connections";
+import { BoardConnectionsController, readConnections, type BoardConnection } from "./connections";
 import { validateAsset, validateDocument, validateNode } from "./document-validation";
 import {
   DocumentValidationError,
   NodeNotFoundError,
   NodeTypeNotRegisteredError,
+  NodeValidationError,
   TransactionConflictError,
 } from "./errors";
 import { mergeBounds, rotatedRectBounds } from "./geometry";
@@ -19,6 +20,7 @@ import { NodeTypeRegistry } from "./node-type-registry";
 import { applyDataPatches, type DataPatch } from "./patches";
 import { resolveResize } from "./resize";
 import { SelectionController, type SelectionChangeEvent } from "./selection";
+import { CoreSpatialIndex } from "./spatial";
 import { RuntimeDocumentStore } from "./store";
 import type {
   AssetRecord,
@@ -30,12 +32,17 @@ import type {
   BoardNodeConvertInput,
   BoardNodePatch,
   ChangeOrigin,
+  ContainerPadding,
   DocumentLoadOptions,
   JsonValue,
+  NodeBoundsQueryOptions,
+  NodeHitTestOptions,
   NodeListFilter,
+  NodeRemoveOptions,
   NodeResizeRequest,
   Point,
   Size,
+  SubgraphCloneOptions,
   TransactionOptions,
   ViewportSnapshot,
   WorldBounds,
@@ -66,6 +73,12 @@ export type BoardChangeEvent = {
   revision: number;
   changeSet: BoardChangeSet;
   documentUpdate: BoardDocumentUpdate;
+};
+
+export type SubgraphCloneResult = {
+  nodes: ReadonlyArray<Readonly<BoardNode>>;
+  connections: ReadonlyArray<BoardConnection>;
+  idMap: Map<string, string>;
 };
 
 export type MissingNodeTypeEvent = {
@@ -100,6 +113,8 @@ type CoreInternals = {
   snapshotDocument(): Readonly<BoardDocument>;
   jsonDocument(): BoardDocument;
   recordPatch(transaction: ActiveTransaction, forward: DataPatch, inverse: DataPatch): void;
+  ensureSpatialIndex(): CoreSpatialIndex;
+  hasActiveTransaction(): boolean;
 };
 
 const coreInternals = new WeakMap<BoardCore, CoreInternals>();
@@ -116,6 +131,7 @@ export class BoardCore {
   readonly connections: BoardConnectionsController;
 
   private store: RuntimeDocumentStore;
+  private spatialIndex?: CoreSpatialIndex;
   private readonly schemaVersion: number;
   private readonly idFactory: BoardIdFactory;
   private readonly now: () => number;
@@ -156,6 +172,8 @@ export class BoardCore {
       jsonDocument: () => this.jsonDocument(),
       recordPatch: (transaction, forward, inverse) =>
         this.recordPatch(transaction, forward, inverse),
+      ensureSpatialIndex: () => this.ensureSpatialIndex(),
+      hasActiveTransaction: () => this.activeTransaction !== undefined,
     });
 
     this.selection = new SelectionController(
@@ -304,6 +322,7 @@ export class BoardCore {
     const previousViewport = this.viewportState.get();
     const hadSelection = this.selection.get().length > 0;
     this.store = new RuntimeDocumentStore(nextDocument);
+    this.spatialIndex = undefined;
     this.selection.clear();
     this.viewportState.set(nextDocument.viewport ?? { scale: 1, offset: { x: 0, y: 0 } });
     this.history.clear();
@@ -377,8 +396,150 @@ export class BoardCore {
       this.rebaseHistoryAfterBackgroundWrite(before, after, transaction.forward);
     }
     changeSet.metadataChanged = transaction.forward.some(patch => patch.op === "metadata:replace") && !jsonEqual(before.getMetadata(), after.getMetadata());
+    this.updateSpatialIndex(changeSet);
     this.emitChange(changeSet);
     return changeSet;
+  }
+
+  private ensureSpatialIndex(): CoreSpatialIndex {
+    if (!this.spatialIndex) {
+      const index = new CoreSpatialIndex();
+      const items: Array<WorldBounds & { id: string }> = [];
+      this.store.forEachNodeReference((node) => {
+        const bounds = this.nodeTypes.has(node.type)
+          ? this.nodeTypes.getBounds(node)
+          : rotatedRectBounds(node);
+        items.push({ id: node.id, ...bounds });
+      });
+      index.rebuild(items);
+      this.spatialIndex = index;
+    }
+    return this.spatialIndex;
+  }
+
+  private updateSpatialIndex(changeSet: BoardChangeSet): void {
+    const index = this.spatialIndex;
+    if (!index) return;
+    for (const id of changeSet.removedNodeIds) index.remove(id);
+    for (const id of [...changeSet.addedNodeIds, ...changeSet.updatedNodeIds]) {
+      const node = this.store.getNodeReference(id);
+      if (!node) { index.remove(id); continue; }
+      const bounds = this.nodeTypes.has(node.type)
+        ? this.nodeTypes.getBounds(node)
+        : rotatedRectBounds(node);
+      index.update({ id, ...bounds });
+    }
+  }
+
+  /**
+   * Clones a set of nodes (and optionally their descendants & internal connections)
+   * in a single undoable transaction, atomically remapping ids, `parentId` links
+   * and connection endpoints.
+   */
+  cloneSubgraph(nodeIds: readonly string[], options: SubgraphCloneOptions = {}): SubgraphCloneResult {
+    const offset = options.offset ?? { x: 24, y: 24 };
+    const includeDescendants = options.includeDescendants !== false;
+    const copyConnections = options.copyConnections !== false;
+    return this.mutate("Clone subgraph", () => {
+      const store = this.currentStore();
+      const rootIds: string[] = [];
+      const rootSet = new Set<string>();
+      for (const id of nodeIds) {
+        if (!store.getNodeReference(id) || rootSet.has(id)) continue;
+        rootSet.add(id);
+        rootIds.push(id);
+      }
+      if (rootIds.length === 0) {
+        return { nodes: [], connections: [], idMap: new Map() };
+      }
+
+      // Collect full source set: roots + optional descendants, preserving document order.
+      const sourceIdSet = new Set<string>(rootIds);
+      if (includeDescendants) {
+        for (const id of rootIds) {
+          for (const desc of this.nodes.descendantsOf(id)) sourceIdSet.add(desc.id);
+        }
+      }
+
+      // Validate targetParentId if explicitly provided.
+      if (typeof options.targetParentId === "string" && !store.getNodeReference(options.targetParentId)) {
+        throw new NodeNotFoundError(options.targetParentId);
+      }
+
+      // Sort source nodes so ancestors are always created before descendants.
+      const orderedIds = [...sourceIdSet].sort((a, b) => {
+        const da = this.nodes.ancestorsOf(a).length;
+        const db = this.nodes.ancestorsOf(b).length;
+        return da - db || (store.getNodeIndex(a) ?? 0) - (store.getNodeIndex(b) ?? 0);
+      });
+
+      const idMap = new Map<string, string>();
+      for (const oldId of orderedIds) {
+        const src = store.requireNode(oldId);
+        idMap.set(oldId, this.nextId({ kind: "node", nodeType: src.type }));
+      }
+
+      const createdNodes: Array<Readonly<BoardNode>> = [];
+      const containersToExpand = new Set<string>();
+      for (const oldId of orderedIds) {
+        const src = store.requireNode(oldId);
+        const newId = idMap.get(oldId)!;
+        let nextParentId: string | undefined;
+        if (src.parentId !== undefined && idMap.has(src.parentId)) {
+          nextParentId = idMap.get(src.parentId);
+        } else if (options.targetParentId === null) {
+          nextParentId = undefined;
+        } else if (typeof options.targetParentId === "string") {
+          nextParentId = options.targetParentId;
+        } else {
+          nextParentId = src.parentId;
+        }
+
+        const created = this.nodes.create({
+          id: newId,
+          type: src.type,
+          typeVersion: src.typeVersion,
+          ...(src.name === undefined ? {} : { name: src.name }),
+          ...(nextParentId === undefined ? {} : { parentId: nextParentId }),
+          x: src.x + offset.x,
+          y: src.y + offset.y,
+          width: src.width,
+          height: src.height,
+          rotation: src.rotation,
+          zIndex: src.zIndex,
+          ...(src.locked === undefined ? {} : { locked: src.locked }),
+          ...(src.visible === undefined ? {} : { visible: src.visible }),
+          ...(src.assetRefs === undefined ? {} : { assetRefs: cloneValue(src.assetRefs) }),
+          ...(src.fit === undefined ? {} : { fit: src.fit }),
+          props: cloneValue(src.props),
+        });
+        createdNodes.push(created);
+        if (nextParentId && !idMap.has(src.parentId ?? "") && this.nodes.isContainer(nextParentId)) {
+          containersToExpand.add(nextParentId);
+        }
+      }
+
+      for (const cid of containersToExpand) {
+        this.nodes.expandContainerToFit(cid);
+      }
+
+      const createdConnections: BoardConnection[] = [];
+      if (copyConnections) {
+        const existingEdges = readConnections(store.getMetadata());
+        for (const edge of existingEdges) {
+          const nextSource = idMap.get(edge.source);
+          const nextTarget = idMap.get(edge.target);
+          if (!nextSource || !nextTarget) continue;
+          createdConnections.push(this.connections.create({
+            source: nextSource,
+            target: nextTarget,
+            ...(edge.kind === undefined ? {} : { kind: edge.kind }),
+          }));
+        }
+      }
+
+      return { nodes: createdNodes, connections: createdConnections, idMap };
+    });
   }
 
   private rebaseHistoryAfterBackgroundWrite(
@@ -444,6 +605,8 @@ export class BoardCore {
   }
 }
 
+const DEFAULT_CONTAINER_PADDING = { top: 36, right: 28, bottom: 28, left: 28 };
+
 export class BoardNodesController {
   constructor(private readonly core: BoardCore) {}
 
@@ -451,8 +614,12 @@ export class BoardNodesController {
     const internals = getCoreInternals(this.core);
     return internals.mutate("Create node", (transaction) => {
       const { typeVersion, props } = this.core.nodeTypes.createProps(input.type, input.props);
+      const id = input.id ?? internals.nextId({ kind: "node", nodeType: input.type });
+      if (input.parentId !== undefined) {
+        assertValidParent(transaction.draft, id, input.type, input.parentId);
+      }
       const node = validateNode({
-        id: input.id ?? internals.nextId({ kind: "node", nodeType: input.type }),
+        id,
         type: input.type,
         typeVersion: input.typeVersion ?? typeVersion,
         x: input.x,
@@ -463,6 +630,7 @@ export class BoardNodesController {
         zIndex: input.zIndex ?? 0,
         props,
         ...(input.name === undefined ? {} : { name: input.name }),
+        ...(input.parentId === undefined ? {} : { parentId: input.parentId }),
         ...(input.locked === undefined ? {} : { locked: input.locked }),
         ...(input.visible === undefined ? {} : { visible: input.visible }),
         ...(input.assetRefs === undefined ? {} : { assetRefs: cloneValue(input.assetRefs) }),
@@ -490,7 +658,21 @@ export class BoardNodesController {
       if ("props" in patch && !this.core.nodeTypes.has(previous.type)) {
         throw new NodeTypeNotRegisteredError(previous.type);
       }
-      const next = validateNode({ ...previous, ...cloneValue(patch), id: previous.id, type: previous.type }) as BoardNode<Props>;
+      const merged: Record<string, unknown> = {
+        ...previous,
+        ...cloneValue(patch),
+        id: previous.id,
+        type: previous.type,
+      };
+      if ("parentId" in patch) {
+        if (patch.parentId === null || patch.parentId === undefined) {
+          delete merged.parentId;
+        } else {
+          assertValidParent(transaction.draft, previous.id, previous.type, patch.parentId);
+          merged.parentId = patch.parentId;
+        }
+      }
+      const next = validateNode(merged) as BoardNode<Props>;
       const validated = this.core.nodeTypes.has(next.type)
         ? this.core.nodeTypes.validateNode(next)
         : next;
@@ -510,16 +692,26 @@ export class BoardNodesController {
     return internals.mutate("Convert node", (transaction) => {
       const previous = transaction.draft.requireNode(nodeId);
       const { typeVersion, props } = this.core.nodeTypes.createProps(input.type, input.props);
-      const { x, y, width, height, rotation, zIndex, locked, visible } = previous;
-      const next = validateNode({
+      const { x, y, width, height, rotation, zIndex, locked, visible, parentId } = previous;
+      const merged: Record<string, unknown> = {
         x, y, width, height, rotation, zIndex,
+        ...(parentId === undefined ? {} : { parentId }),
         ...(locked === undefined ? {} : { locked }),
         ...(visible === undefined ? {} : { visible }),
         ...cloneValue(input),
         id: previous.id,
         typeVersion: input.typeVersion ?? typeVersion,
         props,
-      }) as BoardNode<Props>;
+      };
+      if ("parentId" in input) {
+        if (input.parentId === null || input.parentId === undefined) {
+          delete merged.parentId;
+        } else {
+          assertValidParent(transaction.draft, previous.id, input.type, input.parentId);
+          merged.parentId = input.parentId;
+        }
+      }
+      const next = validateNode(merged) as BoardNode<Props>;
       const validated = this.core.nodeTypes.validateNode(next);
       if (jsonEqual(previous, validated)) return immutableClone(validated);
       transaction.draft.replaceNode(validated);
@@ -551,24 +743,252 @@ export class BoardNodesController {
     return this.update<Props>(nodeId, patch);
   }
 
-  remove(nodeId: string): Readonly<BoardNode> {
+  remove(nodeId: string, options: NodeRemoveOptions = {}): Readonly<BoardNode> {
     const internals = getCoreInternals(this.core);
     return internals.mutate("Remove node", (transaction) => {
-      const index = transaction.draft.getNodeIndex(nodeId);
-      if (index === undefined) throw new NodeNotFoundError(nodeId);
-      const removed = transaction.draft.removeNode(nodeId);
-      internals.recordPatch(
-        transaction,
-        { op: "node:remove", nodeId },
-        { op: "node:insert", index, node: removed },
-      );
+      if (!transaction.draft.getNodeReference(nodeId)) throw new NodeNotFoundError(nodeId);
+      const removedIds = new Set<string>([nodeId]);
+      if (options.cascade) {
+        for (const desc of this.descendantsOf(nodeId)) removedIds.add(desc.id);
+      } else {
+        // Ungroup semantics: detach direct children before deleting the container.
+        for (const child of this.childrenOf(nodeId)) {
+          const prev = transaction.draft.requireNode(child.id);
+          const next = cloneValue(prev);
+          delete next.parentId;
+          transaction.draft.replaceNode(next);
+          internals.recordPatch(
+            transaction,
+            { op: "node:replace", node: next },
+            { op: "node:replace", node: prev },
+          );
+        }
+      }
+
+      // Remove deepest descendants first so inverse insert patches restore valid parent links.
+      const removeOrder = [...removedIds].sort((a, b) => {
+        const da = this.ancestorsOf(a).length;
+        const db = this.ancestorsOf(b).length;
+        return db - da || (transaction.draft.getNodeIndex(b) ?? 0) - (transaction.draft.getNodeIndex(a) ?? 0);
+      });
+      let primaryRemoved!: BoardNode;
+      for (const id of removeOrder) {
+        const idx = transaction.draft.getNodeIndex(id);
+        if (idx === undefined) continue;
+        const removed = transaction.draft.removeNode(id);
+        internals.recordPatch(
+          transaction,
+          { op: "node:remove", nodeId: id },
+          { op: "node:insert", index: idx, node: removed },
+        );
+        if (id === nodeId) primaryRemoved = removed;
+      }
+
       const metadata = transaction.draft.getMetadata();
       if (Array.isArray(metadata?.connections)) {
-        const connections = metadata.connections.filter((edge) => !edge || typeof edge !== "object" || Array.isArray(edge) || (edge.source !== nodeId && edge.target !== nodeId));
+        const connections = metadata.connections.filter(
+          (edge) => !edge || typeof edge !== "object" || Array.isArray(edge)
+            || (!removedIds.has(String((edge as Record<string, unknown>).source))
+              && !removedIds.has(String((edge as Record<string, unknown>).target))),
+        );
         if (connections.length !== metadata.connections.length) this.core.document.patchMetadata({ connections });
       }
-      return immutableClone(removed);
+      return immutableClone(primaryRemoved);
     });
+  }
+
+  /** Direct children whose `parentId === parentId`, in document order. */
+  childrenOf(parentId: string): ReadonlyArray<Readonly<BoardNode>> {
+    const store = getCoreInternals(this.core).currentStore();
+    const result: BoardNode[] = [];
+    store.forEachNodeReference((node) => {
+      if (node.parentId === parentId) result.push(cloneValue(node));
+    });
+    return deepFreeze(result);
+  }
+
+  /** All descendants under `parentId` (breadth-first). */
+  descendantsOf(parentId: string): ReadonlyArray<Readonly<BoardNode>> {
+    const store = getCoreInternals(this.core).currentStore();
+    const childrenByParent = new Map<string, BoardNode[]>();
+    store.forEachNodeReference((node) => {
+      if (node.parentId === undefined) return;
+      let list = childrenByParent.get(node.parentId);
+      if (!list) childrenByParent.set(node.parentId, (list = []));
+      list.push(node);
+    });
+    const result: BoardNode[] = [];
+    const seen = new Set<string>([parentId]);
+    const queue = [parentId];
+    while (queue.length > 0) {
+      const current = queue.shift()!;
+      for (const child of childrenByParent.get(current) ?? []) {
+        if (seen.has(child.id)) continue;
+        seen.add(child.id);
+        result.push(cloneValue(child));
+        queue.push(child.id);
+      }
+    }
+    return deepFreeze(result);
+  }
+
+  /** Ancestor chain of `nodeId` from immediate parent up to root. */
+  ancestorsOf(nodeId: string): ReadonlyArray<Readonly<BoardNode>> {
+    const store = getCoreInternals(this.core).currentStore();
+    const result: BoardNode[] = [];
+    const seen = new Set<string>([nodeId]);
+    let cursor = store.getNodeReference(nodeId)?.parentId;
+    while (cursor !== undefined && !seen.has(cursor)) {
+      seen.add(cursor);
+      const parent = store.getNodeReference(cursor);
+      if (!parent) break;
+      result.push(cloneValue(parent));
+      cursor = parent.parentId;
+    }
+    return deepFreeze(result);
+  }
+
+  /** Returns whether a node id or node type is registered as a container (`isContainer: true`). */
+  isContainer(nodeOrType: string | Readonly<BoardNode>): boolean {
+    const type = typeof nodeOrType === "string"
+      ? (getCoreInternals(this.core).currentStore().getNodeReference(nodeOrType)?.type ?? nodeOrType)
+      : nodeOrType.type;
+    return this.core.nodeTypes.get(type)?.isContainer === true;
+  }
+
+  /**
+   * Attaches `nodeIds` to `parentId` (or detaches when `null`) in a single
+   * transaction. Automatically expands the target container to fit when
+   * `expandContainer !== false`.
+   */
+  reparent(
+    nodeIds: readonly string[],
+    parentId: string | null,
+    options: { expandContainer?: boolean } = {},
+  ): void {
+    const internals = getCoreInternals(this.core);
+    internals.mutate("Reparent nodes", (transaction) => {
+      if (parentId !== null && !transaction.draft.getNodeReference(parentId)) {
+        throw new NodeNotFoundError(parentId);
+      }
+      for (const id of nodeIds) {
+        this.update(id, { parentId });
+      }
+      if (parentId !== null && options.expandContainer !== false && this.isContainer(parentId)) {
+        this.expandContainerToFit(parentId);
+      }
+    });
+  }
+
+  /**
+   * Expands a container node (only growing, never shrinking) so that all of its
+   * direct children fit inside with padding, then propagates upward to any
+   * enclosing ancestor containers.
+   */
+  expandContainerToFit(containerId: string, padding?: ContainerPadding): boolean {
+    const internals = getCoreInternals(this.core);
+    const store = internals.currentStore();
+    const container = store.getNodeReference(containerId);
+    if (!container) return false;
+    const children = this.childrenOf(containerId);
+    if (children.length === 0) return false;
+
+    const defPad = this.core.nodeTypes.get(container.type)?.containerPadding;
+    const padTop = padding?.top ?? defPad?.top ?? DEFAULT_CONTAINER_PADDING.top;
+    const padRight = padding?.right ?? defPad?.right ?? DEFAULT_CONTAINER_PADDING.right;
+    const padBottom = padding?.bottom ?? defPad?.bottom ?? DEFAULT_CONTAINER_PADDING.bottom;
+    const padLeft = padding?.left ?? defPad?.left ?? DEFAULT_CONTAINER_PADDING.left;
+
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const child of children) {
+      const b = this.core.getBounds(child.id);
+      if (b.minX < minX) minX = b.minX;
+      if (b.minY < minY) minY = b.minY;
+      if (b.maxX > maxX) maxX = b.maxX;
+      if (b.maxY > maxY) maxY = b.maxY;
+    }
+
+    const curRight = container.x + container.width;
+    const curBottom = container.y + container.height;
+    const nextX = Math.min(container.x, minX - padLeft);
+    const nextY = Math.min(container.y, minY - padTop);
+    const nextRight = Math.max(curRight, maxX + padRight);
+    const nextBottom = Math.max(curBottom, maxY + padBottom);
+    const nextW = nextRight - nextX;
+    const nextH = nextBottom - nextY;
+    const changed = nextX !== container.x || nextY !== container.y || nextW !== container.width || nextH !== container.height;
+
+    if (changed) {
+      this.update(containerId, { x: nextX, y: nextY, width: nextW, height: nextH });
+    }
+    const ancestorChanged = container.parentId ? this.expandContainerToFit(container.parentId) : false;
+    return changed || ancestorChanged;
+  }
+
+  /**
+   * Hit-tests the topmost node at `worldPoint` using the lazy spatial grid
+   * index and exact inverse-rotation rectangle check. By default prefers
+   * non-container/child nodes over container backdrops.
+   */
+  hitTest(worldPoint: Point, options: NodeHitTestOptions = {}): Readonly<BoardNode> | undefined {
+    const internals = getCoreInternals(this.core);
+    const store = internals.currentStore();
+    const preferChildren = options.preferChildren !== false;
+    const includeHidden = options.includeHidden === true;
+    const candidateIds: Iterable<string> = internals.hasActiveTransaction()
+      ? store.listNodes().map((n) => n.id)
+      : internals.ensureSpatialIndex().queryPoint(worldPoint);
+
+    let best: BoardNode | undefined;
+    let bestRank: [number, number, number, number] | undefined;
+
+    for (const id of candidateIds) {
+      const node = store.getNodeReference(id);
+      if (!node) continue;
+      if (!includeHidden && node.visible === false) continue;
+      if (!pointInNode(node, worldPoint)) continue;
+      if (options.filter && !options.filter(node)) continue;
+
+      const containerFlag = preferChildren ? (this.isContainer(node) ? 0 : 1) : 0;
+      const depth = preferChildren ? ancestorDepth(store, node) : 0;
+      const order = store.getNodeIndex(id) ?? -1;
+      const rank: [number, number, number, number] = [containerFlag, depth, node.zIndex, order];
+      if (!bestRank || compareRanks(rank, bestRank) > 0) {
+        best = node;
+        bestRank = rank;
+      }
+    }
+    return best ? immutableClone(best) : undefined;
+  }
+
+  /**
+   * Queries all nodes intersecting `rect` using the lazy spatial grid index.
+   * Useful for marquee selection with `excludeContainers: true`.
+   */
+  queryBounds(rect: WorldBounds, options: NodeBoundsQueryOptions = {}): ReadonlyArray<Readonly<BoardNode>> {
+    const internals = getCoreInternals(this.core);
+    const store = internals.currentStore();
+    const includeHidden = options.includeHidden === true;
+    const excludeContainers = options.excludeContainers === true;
+    const candidateIds: Iterable<string> = internals.hasActiveTransaction()
+      ? store.listNodes().map((n) => n.id)
+      : internals.ensureSpatialIndex().query(rect);
+
+    const matched: BoardNode[] = [];
+    for (const id of candidateIds) {
+      const node = store.getNodeReference(id);
+      if (!node) continue;
+      if (!includeHidden && node.visible === false) continue;
+      if (excludeContainers && this.isContainer(node)) continue;
+      if (!boundsIntersect(this.core.getBounds(id), rect)) continue;
+      if (options.filter && !options.filter(node)) continue;
+      matched.push(cloneValue(node));
+    }
+    matched.sort((a, b) => (store.getNodeIndex(a.id) ?? 0) - (store.getNodeIndex(b.id) ?? 0));
+    return deepFreeze(matched);
   }
 
   get<Props extends JsonValue = JsonValue>(nodeId: string): Readonly<BoardNode<Props>> | undefined {
@@ -596,6 +1016,9 @@ export class BoardNodesController {
       if (idFilter && !idFilter.has(node.id)) return false;
       if (typeFilter && !typeFilter.has(node.type)) return false;
       if (filter.type && node.type !== filter.type) return false;
+      if (filter.parentId !== undefined) {
+        if (filter.parentId === null ? node.parentId !== undefined : node.parentId !== filter.parentId) return false;
+      }
       if (filter.bounds && !boundsIntersect(this.core.getBounds(node.id), filter.bounds)) return false;
       if (filter.visible !== undefined && (node.visible ?? true) !== filter.visible) return false;
       if (filter.selected !== undefined && selected!.has(node.id) !== filter.selected) return false;
@@ -603,6 +1026,64 @@ export class BoardNodesController {
     });
     return deepFreeze(result.slice(0, limit));
   }
+}
+
+function assertValidParent(
+  store: RuntimeDocumentStore,
+  nodeId: string,
+  nodeType: string,
+  parentId: string,
+): void {
+  if (typeof parentId !== "string" || !parentId.trim()) {
+    throw new NodeValidationError("parentId must be a non-empty string", { nodeId, nodeType });
+  }
+  if (parentId === nodeId) {
+    throw new NodeValidationError(`Node ${nodeId} cannot be its own parent`, { nodeId, nodeType });
+  }
+  if (!store.getNodeReference(parentId)) {
+    throw new NodeValidationError(`Parent node not found: ${parentId}`, { nodeId, nodeType });
+  }
+  const visited = new Set<string>([nodeId]);
+  let cursor: string | undefined = parentId;
+  while (cursor !== undefined) {
+    if (visited.has(cursor)) {
+      throw new NodeValidationError(`Cyclic parentId reference involving node ${nodeId}`, { nodeId, nodeType });
+    }
+    visited.add(cursor);
+    cursor = store.getNodeReference(cursor)?.parentId;
+  }
+}
+
+function pointInNode(node: Readonly<BoardNode>, point: Point): boolean {
+  const dx = point.x - node.x;
+  const dy = point.y - node.y;
+  if (node.rotation === 0) {
+    return dx >= 0 && dx <= node.width && dy >= 0 && dy <= node.height;
+  }
+  const cos = Math.cos(node.rotation);
+  const sin = Math.sin(node.rotation);
+  const lx = dx * cos + dy * sin;
+  const ly = -dx * sin + dy * cos;
+  return lx >= 0 && lx <= node.width && ly >= 0 && ly <= node.height;
+}
+
+function ancestorDepth(store: RuntimeDocumentStore, node: Readonly<BoardNode>): number {
+  let depth = 0;
+  const seen = new Set<string>([node.id]);
+  let cursor = node.parentId;
+  while (cursor !== undefined && !seen.has(cursor)) {
+    seen.add(cursor);
+    depth += 1;
+    cursor = store.getNodeReference(cursor)?.parentId;
+  }
+  return depth;
+}
+
+function compareRanks(a: readonly number[], b: readonly number[]): number {
+  for (let i = 0; i < a.length; i++) {
+    if (a[i]! !== b[i]!) return a[i]! - b[i]!;
+  }
+  return 0;
 }
 
 function boundsIntersect(left: WorldBounds, right: WorldBounds): boolean {

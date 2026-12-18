@@ -1,7 +1,6 @@
-import type { BoardChangeSet, BoardDocument, BoardDocumentUpdate, Point, WorldBounds } from "@pixi-board/core";
+import type { BoardChangeSet, BoardDocument, BoardDocumentUpdate, ConnectionCurve, ConnectionEdgeVisual, ConnectionStyle, ConnectionVisualState, Point, WorldBounds } from "@pixi-board/core";
 import type { CaptureRequest, RendererCaptureResult } from "../../../renderer-pixi/src/types";
-import type { ConnectionCurve, ConnectionStyle } from "@pixi-board/core";
-export type { ConnectionCurve, ConnectionStyle } from "@pixi-board/core";
+export type { ConnectionCurve, ConnectionEdgeVisual, ConnectionStyle, ConnectionVisualState } from "@pixi-board/core";
 export { createPixiApplicationFactory, loadPixiRuntime } from "../../../renderer-pixi/src/pixi-adapter";
 
 /** Reveal / retract durations in milliseconds; 0 or omitted disables that direction. */
@@ -20,6 +19,10 @@ export declare class ConnectionRenderLayer {
   remove(id: string, options?: { animate?: boolean }): void;
   hitTest(point: Point, tolerance: number): string | undefined;
   setAnimation(animation?: ConnectionAnimation): void;
+  setReducedMotion(reduced: () => boolean): void;
+  setEdgeVisual(id: string, visual?: ConnectionEdgeVisual): void;
+  setEdgeVisuals(visuals: ReadonlyMap<string, ConnectionEdgeVisual> | Record<string, ConnectionEdgeVisual | undefined>): void;
+  clearEdgeVisuals(): void;
   destroy(): void;
 }
 
@@ -30,6 +33,7 @@ export declare class PixiBoardRenderer {
   rebuild(snapshot: Readonly<BoardDocument>): Promise<void>;
   apply(update: BoardDocumentUpdate, changeSet: BoardChangeSet): Promise<"applied" | "rebuild-required">;
   createConnectionLayer(): Promise<ConnectionRenderLayer>;
+  invalidateNode(nodeId: string): void;
   capture(input: CaptureRequest, options?: { signal?: AbortSignal; requestId?: string }): Promise<RendererCaptureResult>;
   destroy(): Promise<void>;
 }

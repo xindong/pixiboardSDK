@@ -4,7 +4,10 @@ import type {
   BoardConnection,
   BoardConnectionCreateInput,
   ConnectionCurve,
+  ConnectionEdgeVisual,
   ConnectionStyle,
+  ConnectionVisualState,
+  ContainerPadding,
   BoardChangeEvent,
   BoardCoreOptions,
   BoardDocument,
@@ -16,12 +19,17 @@ import type {
   ChangeOrigin,
   DocumentLoadOptions,
   JsonValue,
+  NodeBoundsQueryOptions,
   NodeGeometry,
+  NodeHitTestOptions,
   NodeListFilter,
+  NodeRemoveOptions,
   NodeResizeRequest,
   Point,
   ResizeHandle,
   SnapGuide,
+  SubgraphCloneOptions,
+  SubgraphCloneResult,
   TextThemeResolver,
   TransactionOptions,
   ViewportSnapshot,
@@ -48,13 +56,21 @@ export type {
   BoardNodePatch,
   CaptureResult,
   ChangeOrigin,
+  ConnectionEdgeVisual,
+  ConnectionVisualState,
+  ContainerPadding,
   DocumentLoadOptions,
   JsonValue,
+  NodeBoundsQueryOptions,
   NodeGeometry,
+  NodeHitTestOptions,
   NodeListFilter,
+  NodeRemoveOptions,
   NodeResizeRequest,
   Point,
   ResizeHandle,
+  SubgraphCloneOptions,
+  SubgraphCloneResult,
   TransactionOptions,
   ViewportSnapshot,
   WorldBounds,
@@ -88,6 +104,10 @@ export type ConnectionLayer = {
   setAnimation?(animation?: { reveal?: number; retract?: number }): void;
   /** Decides whether animations are skipped; `attachConnections` passes `board.motion.reduced` (ADR 0020). */
   setReducedMotion?(reduced: () => boolean): void;
+  /** Ephemeral per-edge visual state/style (never touches document revision). */
+  setEdgeVisual?(id: string, visual?: ConnectionEdgeVisual): void;
+  setEdgeVisuals?(visuals: ReadonlyMap<string, ConnectionEdgeVisual> | Record<string, ConnectionEdgeVisual | undefined>): void;
+  clearEdgeVisuals?(): void;
   destroy(): void;
 };
 
@@ -109,6 +129,8 @@ export type RuntimeRenderer = {
    * rather than "nothing is".
    */
   visibleNodeIds?(): ReadonlySet<string> | undefined;
+  /** Refreshes a single live node view without mutating the board document. */
+  invalidateNode?(nodeId: string): void;
   refreshRegisteredTypes?(): Promise<void>;
   setEditingTextNode?(nodeId: string | undefined): void;
   setTextTheme?(theme: TextThemeResolver | undefined): void;
@@ -184,6 +206,8 @@ export type CustomNodeDefinition<Props extends JsonValue = JsonValue, State = un
   validate(value: unknown): Props;
   getBounds(node: BoardNode<Props>): WorldBounds;
   resize?: CustomResizePolicy<Props>;
+  isContainer?: boolean;
+  containerPadding?: ContainerPadding;
   renderer?: CustomNodeRenderer<Props, State>;
 };
 
@@ -408,9 +432,17 @@ export interface PixiBoard {
     update<Props extends JsonValue>(nodeId: string, patch: BoardNodePatch<Props>): NodeHandle<Props>;
     convert<Props extends JsonValue>(nodeId: string, input: BoardNodeConvertInput<Props>): NodeHandle<Props>;
     resize<Props extends JsonValue>(nodeId: string, request: NodeResizeRequest): NodeHandle<Props>;
-    remove(nodeId: string): void;
+    remove(nodeId: string, options?: NodeRemoveOptions): void;
     get<Props extends JsonValue = JsonValue>(nodeId: string): Readonly<BoardNode<Props>> | undefined;
     list(filter?: NodeListFilter): ReadonlyArray<Readonly<BoardNode>>;
+    childrenOf(parentId: string): ReadonlyArray<Readonly<BoardNode>>;
+    descendantsOf(parentId: string): ReadonlyArray<Readonly<BoardNode>>;
+    ancestorsOf(nodeId: string): ReadonlyArray<Readonly<BoardNode>>;
+    reparent(nodeIds: readonly string[], parentId: string | null, options?: { expandContainer?: boolean }): void;
+    expandContainerToFit(containerId: string, padding?: ContainerPadding): boolean;
+    isContainer(nodeOrType: string | Readonly<BoardNode>): boolean;
+    hitTest(worldPoint: Point, options?: NodeHitTestOptions): Readonly<BoardNode> | undefined;
+    queryBounds(rect: WorldBounds, options?: NodeBoundsQueryOptions): ReadonlyArray<Readonly<BoardNode>>;
   };
   /**
    * Drives resize gestures for the current selection. `transform.begin()`
@@ -520,6 +552,10 @@ export interface PixiBoard {
    * it as an empty set would blank an overlay on a perfectly valid renderer.
    */
   visibleNodeIds(): ReadonlySet<string> | undefined;
+  /** Refreshes a single live node view without mutating the document or revision. */
+  invalidateNode(nodeId: string): void;
+  /** Atomically clones nodes (plus optional descendants and internal connections) in one transaction. */
+  cloneSubgraph(nodeIds: readonly string[], options?: SubgraphCloneOptions): SubgraphCloneResult;
   node<Props extends JsonValue = JsonValue>(nodeId: string): NodeHandle<Props>;
   transaction<Result>(label: string, operation: () => Result, options?: TransactionOptions): Result;
   on<EventName extends keyof PublicBoardEventMap>(

@@ -184,6 +184,7 @@ export type BoardConnection = {
     id: string;
     source: string;
     target: string;
+    kind?: string;
 };
 
 // @public (undocumented)
@@ -191,6 +192,7 @@ export type BoardConnectionCreateInput = {
     source: string;
     target: string;
     id?: string;
+    kind?: string;
 };
 
 // @public (undocumented)
@@ -223,6 +225,7 @@ export type BoardNode<Props extends JsonValue = JsonValue> = {
     type: string;
     typeVersion: number;
     name?: string;
+    parentId?: string;
     x: number;
     y: number;
     width: number;
@@ -252,7 +255,9 @@ export type BoardNodeCreateInput<Props extends JsonValue = JsonValue> = Omit<Boa
 };
 
 // @public (undocumented)
-export type BoardNodePatch<Props extends JsonValue = JsonValue> = Partial<Pick<BoardNode<Props>, "name" | "x" | "y" | "width" | "height" | "rotation" | "zIndex" | "locked" | "visible" | "assetRefs" | "fit" | "props">>;
+export type BoardNodePatch<Props extends JsonValue = JsonValue> = Partial<Pick<BoardNode<Props>, "name" | "x" | "y" | "width" | "height" | "rotation" | "zIndex" | "locked" | "visible" | "assetRefs" | "fit" | "props">> & {
+    parentId?: string | null;
+};
 
 // @public (undocumented)
 export type BoardRuntimePorts = {
@@ -329,6 +334,12 @@ export function connectedComponents<T extends {
     id: string;
 }>(items: readonly T[], edges: readonly LayoutEdge[]): T[][];
 
+// @public (undocumented)
+export type ConnectionEdgeVisual = {
+    state?: ConnectionVisualState;
+    style?: Partial<ConnectionStyle>;
+};
+
 // @public
 export type ConnectionLayer = {
     setEnabled(enabled: boolean): void;
@@ -347,7 +358,21 @@ export type ConnectionLayer = {
         retract?: number;
     }): void;
     setReducedMotion?(reduced: () => boolean): void;
+    setEdgeVisual?(id: string, visual?: ConnectionEdgeVisual): void;
+    setEdgeVisuals?(visuals: ReadonlyMap<string, ConnectionEdgeVisual> | Record<string, ConnectionEdgeVisual | undefined>): void;
+    clearEdgeVisuals?(): void;
     destroy(): void;
+};
+
+// @public
+export type ConnectionVisualState = "idle" | "pending" | "running" | "cached" | "error";
+
+// @public (undocumented)
+export type ContainerPadding = {
+    top?: number;
+    right?: number;
+    bottom?: number;
+    left?: number;
 };
 
 // @public
@@ -400,6 +425,8 @@ export type CustomNodeDefinition<Props extends JsonValue = JsonValue, State = un
     validate(value: unknown): Props;
     getBounds(node: BoardNode<Props>): WorldBounds;
     resize?: CustomResizePolicy<Props>;
+    isContainer?: boolean;
+    containerPadding?: ContainerPadding;
     renderer?: CustomNodeRenderer<Props, State>;
 };
 
@@ -667,6 +694,13 @@ export type MoveSession = {
     cancel(): void;
 };
 
+// @public (undocumented)
+export type NodeBoundsQueryOptions = {
+    filter?: (node: Readonly<BoardNode>) => boolean;
+    excludeContainers?: boolean;
+    includeHidden?: boolean;
+};
+
 // @public
 export type NodeGeometry = {
     x: number;
@@ -719,6 +753,13 @@ export type NodeHandleEventMap = {
     change: BoardChangeEvent;
 };
 
+// @public (undocumented)
+export type NodeHitTestOptions = {
+    filter?: (node: Readonly<BoardNode>) => boolean;
+    preferChildren?: boolean;
+    includeHidden?: boolean;
+};
+
 // Warning: (ae-forgotten-export) The symbol "DirectNodeCreateInput" needs to be exported by the entry point index.d.ts
 // Warning: (ae-forgotten-export) The symbol "SourceNodeCreateInput" needs to be exported by the entry point index.d.ts
 //
@@ -730,6 +771,7 @@ export type NodeListFilter = {
     ids?: string[];
     types?: string[];
     type?: string;
+    parentId?: string | null;
     bounds?: WorldBounds;
     visible?: boolean;
     selected?: boolean;
@@ -746,6 +788,11 @@ export type NodePatch<Props extends JsonValue = JsonValue> = BoardNodePatch<Prop
 
 // @public (undocumented)
 export type NodeQuery = NodeListFilter;
+
+// @public (undocumented)
+export type NodeRemoveOptions = {
+    cascade?: boolean;
+};
 
 // @public (undocumented)
 export type NodeResizeRequest = {
@@ -799,6 +846,7 @@ export interface PixiBoard {
     readonly capabilities: BoardCapabilities;
     // (undocumented)
     capture(input: CaptureInput, options?: RequestOptions): Promise<CaptureResult>;
+    cloneSubgraph(nodeIds: readonly string[], options?: SubgraphCloneOptions): SubgraphCloneResult;
     readonly connections: {
         list(): BoardConnection[];
         get(id: string): BoardConnection | undefined;
@@ -835,6 +883,7 @@ export interface PixiBoard {
         redo(): BoardChangeEvent["changeSet"] | undefined;
         clear(): void;
     };
+    invalidateNode(nodeId: string): void;
     readonly motion: {
         get(): MotionPreference;
         set(preference: MotionPreference): void;
@@ -849,9 +898,19 @@ export interface PixiBoard {
         update<Props extends JsonValue>(nodeId: string, patch: BoardNodePatch<Props>): NodeHandle<Props>;
         convert<Props extends JsonValue>(nodeId: string, input: BoardNodeConvertInput<Props>): NodeHandle<Props>;
         resize<Props extends JsonValue>(nodeId: string, request: NodeResizeRequest): NodeHandle<Props>;
-        remove(nodeId: string): void;
+        remove(nodeId: string, options?: NodeRemoveOptions): void;
         get<Props extends JsonValue = JsonValue>(nodeId: string): Readonly<BoardNode<Props>> | undefined;
         list(filter?: NodeListFilter): ReadonlyArray<Readonly<BoardNode>>;
+        childrenOf(parentId: string): ReadonlyArray<Readonly<BoardNode>>;
+        descendantsOf(parentId: string): ReadonlyArray<Readonly<BoardNode>>;
+        ancestorsOf(nodeId: string): ReadonlyArray<Readonly<BoardNode>>;
+        reparent(nodeIds: readonly string[], parentId: string | null, options?: {
+            expandContainer?: boolean;
+        }): void;
+        expandContainerToFit(containerId: string, padding?: ContainerPadding): boolean;
+        isContainer(nodeOrType: string | Readonly<BoardNode>): boolean;
+        hitTest(worldPoint: Point, options?: NodeHitTestOptions): Readonly<BoardNode> | undefined;
+        queryBounds(rect: WorldBounds, options?: NodeBoundsQueryOptions): ReadonlyArray<Readonly<BoardNode>>;
     };
     // (undocumented)
     readonly nodeTypes: {
@@ -1156,6 +1215,7 @@ export type RuntimeRenderer = {
     apply(update: BoardDocumentUpdate, changeSet: BoardChangeEvent["changeSet"]): Promise<RendererApplyResult>;
     setVisibleBounds?(bounds: WorldBounds | undefined, scale?: number): Promise<void>;
     visibleNodeIds?(): ReadonlySet<string> | undefined;
+    invalidateNode?(nodeId: string): void;
     refreshRegisteredTypes?(): Promise<void>;
     setEditingTextNode?(nodeId: string | undefined): void;
     setTextTheme?(theme: TextThemeResolver | undefined): void;
@@ -1227,6 +1287,21 @@ export type SnapResult = {
 export type SnapTargets = {
     x: SnapLine[];
     y: SnapLine[];
+};
+
+// @public (undocumented)
+export type SubgraphCloneOptions = {
+    offset?: Point;
+    targetParentId?: string | null;
+    includeDescendants?: boolean;
+    copyConnections?: boolean;
+};
+
+// @public (undocumented)
+export type SubgraphCloneResult = {
+    nodes: ReadonlyArray<Readonly<BoardNode>>;
+    connections: ReadonlyArray<BoardConnection>;
+    idMap: Map<string, string>;
 };
 
 // @public
@@ -1457,27 +1532,27 @@ export function wrapTextLines(text: string, maxWidth: number, font: {
 
 // Warnings were encountered during analysis:
 //
-// dist/types-DPEov77o.d.ts:205:5 - (ae-forgotten-export) The symbol "BoardIdContext" needs to be exported by the entry point index.d.ts
-// dist/types-DPEov77o.d.ts:212:9 - (ae-forgotten-export) The symbol "NodeTypeDescription" needs to be exported by the entry point index.d.ts
-// dist/types-DPEov77o.d.ts:216:9 - (ae-forgotten-export) The symbol "DocumentLoadOptions_2" needs to be exported by the entry point index.d.ts
-// dist/types-DPEov77o.d.ts:216:9 - (ae-forgotten-export) The symbol "WriteOptions" needs to be exported by the entry point index.d.ts
-// dist/types-DPEov77o.d.ts:219:13 - (ae-forgotten-export) The symbol "BoardChangeSet" needs to be exported by the entry point index.d.ts
-// dist/types-DPEov77o.d.ts:225:9 - (ae-forgotten-export) The symbol "ReadNodesInput" needs to be exported by the entry point index.d.ts
-// dist/types-DPEov77o.d.ts:225:9 - (ae-forgotten-export) The symbol "ReadNodesResult" needs to be exported by the entry point index.d.ts
-// dist/types-DPEov77o.d.ts:226:9 - (ae-forgotten-export) The symbol "NodeWriteBatch" needs to be exported by the entry point index.d.ts
-// dist/types-DPEov77o.d.ts:226:9 - (ae-forgotten-export) The symbol "WriteResult" needs to be exported by the entry point index.d.ts
-// dist/types-DPEov77o.d.ts:227:13 - (ae-forgotten-export) The symbol "CreateNodeInput" needs to be exported by the entry point index.d.ts
-// dist/types-DPEov77o.d.ts:231:13 - (ae-forgotten-export) The symbol "UpdateNodeInput" needs to be exported by the entry point index.d.ts
-// dist/types-DPEov77o.d.ts:247:13 - (ae-forgotten-export) The symbol "ConnectionInput" needs to be exported by the entry point index.d.ts
-// dist/types-DPEov77o.d.ts:254:9 - (ae-forgotten-export) The symbol "ReadAssetsResult" needs to be exported by the entry point index.d.ts
-// dist/types-DPEov77o.d.ts:261:13 - (ae-forgotten-export) The symbol "AssetRecord" needs to be exported by the entry point index.d.ts
-// dist/types-DPEov77o.d.ts:267:9 - (ae-forgotten-export) The symbol "ReadTextResult" needs to be exported by the entry point index.d.ts
-// dist/types-DPEov77o.d.ts:293:9 - (ae-forgotten-export) The symbol "PreviewResult" needs to be exported by the entry point index.d.ts
-// dist/types-vZSG-noQ.d.ts:39:5 - (ae-forgotten-export) The symbol "ConnectionStyle" needs to be exported by the entry point index.d.ts
-// dist/types-vZSG-noQ.d.ts:42:5 - (ae-forgotten-export) The symbol "ConnectionCurve" needs to be exported by the entry point index.d.ts
-// dist/types-vZSG-noQ.d.ts:233:5 - (ae-forgotten-export) The symbol "BoardCoreOptions" needs to be exported by the entry point index.d.ts
-// dist/types-vZSG-noQ.d.ts:236:5 - (ae-forgotten-export) The symbol "PreviewService" needs to be exported by the entry point index.d.ts
-// dist/types-vZSG-noQ.d.ts:237:5 - (ae-forgotten-export) The symbol "CaptureService" needs to be exported by the entry point index.d.ts
+// dist/layout-bQA6i2dR.d.ts:274:5 - (ae-forgotten-export) The symbol "ConnectionStyle" needs to be exported by the entry point index.d.ts
+// dist/types-3dizNZu-.d.ts:205:5 - (ae-forgotten-export) The symbol "BoardIdContext" needs to be exported by the entry point index.d.ts
+// dist/types-3dizNZu-.d.ts:212:9 - (ae-forgotten-export) The symbol "NodeTypeDescription" needs to be exported by the entry point index.d.ts
+// dist/types-3dizNZu-.d.ts:216:9 - (ae-forgotten-export) The symbol "DocumentLoadOptions_2" needs to be exported by the entry point index.d.ts
+// dist/types-3dizNZu-.d.ts:216:9 - (ae-forgotten-export) The symbol "WriteOptions" needs to be exported by the entry point index.d.ts
+// dist/types-3dizNZu-.d.ts:219:13 - (ae-forgotten-export) The symbol "BoardChangeSet" needs to be exported by the entry point index.d.ts
+// dist/types-3dizNZu-.d.ts:225:9 - (ae-forgotten-export) The symbol "ReadNodesInput" needs to be exported by the entry point index.d.ts
+// dist/types-3dizNZu-.d.ts:225:9 - (ae-forgotten-export) The symbol "ReadNodesResult" needs to be exported by the entry point index.d.ts
+// dist/types-3dizNZu-.d.ts:226:9 - (ae-forgotten-export) The symbol "NodeWriteBatch" needs to be exported by the entry point index.d.ts
+// dist/types-3dizNZu-.d.ts:226:9 - (ae-forgotten-export) The symbol "WriteResult" needs to be exported by the entry point index.d.ts
+// dist/types-3dizNZu-.d.ts:227:13 - (ae-forgotten-export) The symbol "CreateNodeInput" needs to be exported by the entry point index.d.ts
+// dist/types-3dizNZu-.d.ts:231:13 - (ae-forgotten-export) The symbol "UpdateNodeInput" needs to be exported by the entry point index.d.ts
+// dist/types-3dizNZu-.d.ts:247:13 - (ae-forgotten-export) The symbol "ConnectionInput" needs to be exported by the entry point index.d.ts
+// dist/types-3dizNZu-.d.ts:254:9 - (ae-forgotten-export) The symbol "ReadAssetsResult" needs to be exported by the entry point index.d.ts
+// dist/types-3dizNZu-.d.ts:261:13 - (ae-forgotten-export) The symbol "AssetRecord" needs to be exported by the entry point index.d.ts
+// dist/types-3dizNZu-.d.ts:267:9 - (ae-forgotten-export) The symbol "ReadTextResult" needs to be exported by the entry point index.d.ts
+// dist/types-3dizNZu-.d.ts:293:9 - (ae-forgotten-export) The symbol "PreviewResult" needs to be exported by the entry point index.d.ts
+// dist/types-d6oH9i_P.d.ts:42:5 - (ae-forgotten-export) The symbol "ConnectionCurve" needs to be exported by the entry point index.d.ts
+// dist/types-d6oH9i_P.d.ts:241:5 - (ae-forgotten-export) The symbol "BoardCoreOptions" needs to be exported by the entry point index.d.ts
+// dist/types-d6oH9i_P.d.ts:244:5 - (ae-forgotten-export) The symbol "PreviewService" needs to be exported by the entry point index.d.ts
+// dist/types-d6oH9i_P.d.ts:245:5 - (ae-forgotten-export) The symbol "CaptureService" needs to be exported by the entry point index.d.ts
 
 // (No @packageDocumentation comment for this package)
 
