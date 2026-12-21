@@ -1,5 +1,11 @@
 # @pixi-board/adapter-tauri
 
+## 0.0.1-alpha.14
+
+### Patch Changes
+
+- @pixi-board/core@0.1.0-alpha.15
+
 ## 0.0.1-alpha.13
 
 ### Patch Changes

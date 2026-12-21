@@ -197,6 +197,11 @@ test("connection drags released on empty canvas reach onDropOnEmpty without crea
   // A click on the port (no real drag) and a release over host UI outside the surface are ignored.
   expect(result.afterClick).toBe(1);
   expect(result.afterOutside).toBe(1);
+  // The empty interior of a container that rejects the connection counts as empty canvas.
+  expect(result.intoClosedFrame).toMatchObject({ drops: 2, edges: 1 });
+  expect(result.intoClosedFrame.dropped).toMatchObject({ source: result.sourceId, containerId: result.closedFrameId, client: { x: 250, y: 190 } });
+  // A container that accepts the connection is still a normal target.
+  expect(result.intoOpenFrame).toEqual({ drops: 2, edges: [[result.sourceId, result.targetId], [result.sourceId, result.openFrameId]] });
 });
 
 test("connections live in core, overlays leave exit copies, and the viewport animates and yields", async ({ page }) => {

@@ -513,11 +513,23 @@ async function runConnectionDropContract() {
     validate: () => ({}),
     getBounds: (node) => ({ minX: node.x, minY: node.y, maxX: node.x + node.width, maxY: node.y + node.height }),
   });
+  await board.nodeTypes.register({
+    type: "drop.frame",
+    version: 1,
+    isContainer: true,
+    defaults: {},
+    validate: () => ({}),
+    getBounds: (node) => ({ minX: node.x, minY: node.y, maxX: node.x + node.width, maxY: node.y + node.height }),
+  });
   const source = await board.nodes.create({ type: "drop.card", x: 40, y: 40, width: 100, height: 60, props: {} });
   const target = await board.nodes.create({ type: "drop.card", x: 400, y: 40, width: 100, height: 60, props: {} });
+  // A container that rejects connections (empty interior = empty canvas) and one that accepts them.
+  const closedFrame = await board.nodes.create({ type: "drop.frame", x: 150, y: 140, width: 200, height: 100, props: {} });
+  const openFrame = await board.nodes.create({ type: "drop.frame", x: 400, y: 260, width: 160, height: 100, props: {} });
   const drops = [];
   const connections = await attachConnections(board, {
     surface: host, enabled: true, persistSettings: false,
+    canConnect: (_sourceId, targetId) => targetId !== closedFrame.id,
     onDropOnEmpty: (info) => drops.push(info),
   });
   const frame = () => new Promise((resolve) => requestAnimationFrame(() => resolve()));
@@ -555,6 +567,10 @@ async function runConnectionDropContract() {
   await drag(710, 310, { releaseOn: outside }); // released outside the surface, over host UI
   const afterOutside = drops.length;
   outside.remove();
+  await drag(250, 190); // inside a container that rejects the connection
+  const intoClosedFrame = { drops: drops.length, edges: connections.list().length, dropped: drops.at(-1) };
+  await drag(480, 310); // inside a container that accepts the connection
+  const intoOpenFrame = { drops: drops.length, edges: connections.list().map((edge) => [edge.source, edge.target]) };
 
   connections.destroy();
   await board.destroy();
@@ -567,6 +583,10 @@ async function runConnectionDropContract() {
     afterNode,
     afterClick,
     afterOutside,
+    closedFrameId: closedFrame.id,
+    openFrameId: openFrame.id,
+    intoClosedFrame,
+    intoOpenFrame,
   };
 }
 

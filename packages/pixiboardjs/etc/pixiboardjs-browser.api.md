@@ -742,6 +742,7 @@ export type ConnectionDropInfo = {
     source: string;
     point: Point;
     client: Point;
+    containerId?: string;
 };
 
 // @public (undocumented)
