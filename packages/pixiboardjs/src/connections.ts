@@ -20,7 +20,10 @@ export type { ConnectionCurve, ConnectionEdgeVisual, ConnectionStyle, Connection
 export type { ConnectionAnimation } from "@pixi-board/renderer-pixi";
 export type { BoardConnection } from "@pixi-board/core";
 export type ConnectionRuleResult = boolean | { ok: boolean; reason?: string };
-/** A connection drag released over empty canvas (no node under the pointer). */
+/**
+ * A connection drag released over empty canvas: no node under the pointer, or only a container
+ * that cannot accept this connection (its interior counts as empty space).
+ */
 export type ConnectionDropInfo = {
   /** Node the drag started from. */
   source: string;
@@ -28,6 +31,8 @@ export type ConnectionDropInfo = {
   point: Point;
   /** Release point in client (viewport) coordinates, e.g. where to anchor a host menu. */
   client: Point;
+  /** Container whose empty interior received the drop, e.g. to place new nodes inside it. */
+  containerId?: string;
 };
 export type ConnectionsOptions = {
   surface: HTMLElement;
@@ -49,8 +54,10 @@ export type ConnectionsOptions = {
   /**
    * Called when a connection drag ends on empty canvas instead of a node. No edge is created;
    * the host decides what to do (for example open a menu, create nodes, then call `create`).
+   * The empty interior of a container that cannot accept the connection also counts as empty
+   * canvas (`containerId` is set): the preview stays normal instead of showing an error.
    * Short clicks on the port (pointer moved less than a few pixels) do not trigger it, and neither
-   * does releasing over a node that cannot be connected, outside the surface, or over host UI.
+   * does releasing over a non-container node that cannot be connected, outside the surface, or over host UI.
    */
   onDropOnEmpty?: (info: ConnectionDropInfo) => void;
   /**
@@ -344,6 +351,17 @@ export async function attachConnections(board: PixiBoard, options: ConnectionsOp
     }
     return found;
   };
+  /**
+   * What a connection drag from `source` points at. A container that cannot accept the edge is not a
+   * target: its interior is empty space, so the preview stays normal and a release counts as a drop.
+   */
+  const dragTarget = (source: string, point: Point) => {
+    const node = hitNode(point);
+    if (node && board.nodes.isContainer?.(node) && !(canConnectNode(node) && allowsEdge(source, node.id))) {
+      return { node: undefined, containerId: node.id };
+    }
+    return { node, containerId: undefined };
+  };
   const listen = <E extends Event>(target: EventTarget, name: string, handler: (event: E) => void, capture = false) => {
     const listener = handler as EventListener;
     target.addEventListener(name, listener, capture);
@@ -377,7 +395,7 @@ export async function attachConnections(board: PixiBoard, options: ConnectionsOp
       } else {
         const point = board.viewport.toWorld(screen(event));
         drag.point = point;
-        const target = hitNode(point);
+        const target = dragTarget(drag.source, point).node;
         drag.invalid = !!target && (!canConnectNode(target) || !allowsEdge(drag.source, target.id));
       }
       schedule();
@@ -405,11 +423,11 @@ export async function attachConnections(board: PixiBoard, options: ConnectionsOp
     let dropped: ConnectionDropInfo | undefined;
     if (event.type === "pointerup" && canInteract() && withinSurface(event) && isCanvasTarget(event.target) && !hasModifiers(event)) {
       const point = board.viewport.toWorld(screen(event));
-      const target = hitNode(point);
+      const { node: target, containerId } = dragTarget(source, point);
       if (canConnectNode(target)) {
         if (allowsEdge(source, target.id)) create(source, target.id);
       } else if (!target && Math.hypot(event.clientX - client.x, event.clientY - client.y) >= DROP_MIN_DISTANCE) {
-        dropped = { source, point, client: { x: event.clientX, y: event.clientY } };
+        dropped = { source, point, client: { x: event.clientX, y: event.clientY }, ...(containerId ? { containerId } : {}) };
       }
     }
     schedule();

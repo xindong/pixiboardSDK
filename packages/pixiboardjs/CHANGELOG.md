@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-alpha.15
+
+### Patch Changes
+
+- Connection drags treat the empty interior of a container that cannot accept the connection as empty canvas: the preview no longer shows the error state there, and releasing calls `onDropOnEmpty` with the new optional `containerId`, so hosts can create the next node inside that container. Containers that accept the connection remain normal targets.
+
 ## 0.1.0-alpha.14
 
 ### Minor Changes
